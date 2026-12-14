@@ -10,7 +10,9 @@
 Включается сразу у всех (db 14.12.2026): режим 'auto' больше не ждёт 15.12.
 xyz_settings 'newyear': 'auto' (по умолчанию — включено) | 'on' | 'off'.
 Мигание: таймер 1 с на UI-потоке Revit (Dispatcher ленты), Background — не тормозит ленту.
-Дед Мороз: раз в 60 с, летит 8 с над лентой, только когда активна вкладка XYZ.
+Дед Мороз: раз в 60 с, летит 8 с над лентой — только когда активна открытая вкладка XYZ
+  (db 14.12.2026): на других вкладках Дед Мороз не появляется и не летит поверх них;
+  если переключили вкладку во время полёта — полёт прерывается.
 Вызывается из startup.py: xyz_newyear.start(); при Reload старые таймеры останавливаются.
 """
 import os
@@ -197,9 +199,31 @@ def _set_owner(win, owner_hwnd):
         _log('set_owner: ' + traceback.format_exc())
 
 
+def _xyz_tab_active():
+    """Активна ли открытая вкладка XYZ (db 14.12.2026: Дед Мороз только на ней)."""
+    try:
+        rib = ComponentManager.Ribbon
+        if rib is None:
+            return False
+        tab = rib.ActiveTab
+        return bool(tab is not None and tab.Id == TAB_ID)
+    except Exception:
+        return False
+
+
 def _santa_tick(*args):
     w = _santa['win']
     if w is None:
+        return
+    if not _xyz_tab_active():
+        # переключили вкладку — Дед Мороз не должен лететь поверх другой
+        try:
+            _santa['timer'].Stop()
+            w.Close()
+        except Exception:
+            pass
+        _santa['win'] = None
+        _log('santa: aborted (вкладка XYZ не активна)')
         return
     k = (datetime.datetime.now() - _santa['t0']).total_seconds() / SANTA_FLIGHT_S
     rh = _santa.get('revit_hwnd') or 0
@@ -230,6 +254,8 @@ def fly_santa(*args):
         rib = ComponentManager.Ribbon
         if rib is None or not rib.IsVisible:
             return
+        if not _xyz_tab_active():
+            return          # активна не вкладка XYZ — Деда Мороза не показываем
         r = _ribbon_rect()
         if r is None:
             return
