@@ -323,6 +323,33 @@ def fly_santa(*args):
 
 
 # ---------------------------------------------------------------- старт
+def _xyz_tab():
+    try:
+        rib = ComponentManager.Ribbon
+        if rib is None:
+            return None
+        for t in rib.Tabs:
+            if t.Id == TAB_ID:
+                return t
+    except Exception:
+        pass
+    return None
+
+
+def _mark_tab():
+    """Ёлочка в названии вкладки — видно, что гирлянда включена и версия новая."""
+    try:
+        t = _xyz_tab()
+        if t is None:
+            return
+        title = u'%s' % (t.Title or u'')
+        if u'\U0001F384' in title:
+            return
+        t.Title = title + u' \U0001F384'
+    except Exception:
+        _log('mark tab: ' + traceback.format_exc())
+
+
 def start(force=False):
     stop()
     if not (force or is_on()):
@@ -389,6 +416,7 @@ def start(force=False):
         lst.Add(t2)
         AppDomain.CurrentDomain.SetData(KEY, lst)
         blink()
+        _mark_tab()
         _log('started')
         _status(u'Гирлянда включена.\n'
                 u'таймер: %s\n'
