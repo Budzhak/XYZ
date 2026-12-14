@@ -50,16 +50,24 @@ STATUS = os.path.join(os.environ.get('TEMP', ''), 'zb_newyear_status.txt')
 
 def _status(msg):
     """Диагностика для пользователя: что с гирляндой (файл можно прислать инженеру)."""
+    paths = [STATUS]
     try:
-        import io
-        with io.open(STATUS, 'w', encoding='utf-8') as f:
-            f.write(u'%s\n' % msg)
+        appdata = os.environ.get('APPDATA', '')
+        if appdata:
+            paths.append(os.path.join(appdata, 'pyRevit', 'zb_newyear_status.txt'))
     except Exception:
+        pass
+    for p in paths:
         try:
-            with open(STATUS, 'w') as f:
+            import io
+            with io.open(p, 'w', encoding='utf-8') as f:
                 f.write(u'%s\n' % msg)
         except Exception:
-            pass
+            try:
+                with open(p, 'w') as f:
+                    f.write(u'%s\n' % msg)
+            except Exception:
+                pass
 
 
 def _log(msg):
