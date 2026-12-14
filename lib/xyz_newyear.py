@@ -29,8 +29,14 @@ from System.Windows.Controls import Image
 from System.Windows.Media import ImageBrush, TileMode, BrushMappingMode, AlignmentX, AlignmentY, Brushes, Stretch
 from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
 from System.Windows.Threading import Dispatcher, DispatcherTimer, DispatcherPriority
-from System.Windows.Forms import Timer as WinFormsTimer
 from Autodesk.Windows import ComponentManager
+
+# Таймеры: WinForms (ровный цикл в Revit). Если System.Windows.Forms недоступен —
+# откат на WPF DispatcherTimer, чтобы гирлянда не пропадала совсем.
+try:
+    from System.Windows.Forms import Timer as WinFormsTimer
+except Exception:
+    WinFormsTimer = None
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ny')
 TAB_ID = u'XYZ'
@@ -39,6 +45,16 @@ BLINK_S = 1.0
 SANTA_EVERY_S = 60        # db 14.12.2026: Дед Мороз — каждую минуту (было 300 с)
 SANTA_FLIGHT_S = 8.0
 LOG = os.path.join(os.environ.get('TEMP', ''), 'zb_newyear.log')
+STATUS = os.path.join(os.environ.get('TEMP', ''), 'zb_newyear_status.txt')
+
+
+def _status(msg):
+    """Диагностика для пользователя: что с гирляндой (файл можно прислать инженеру)."""
+    try:
+        with open(STATUS, 'w') as f:
+            f.write(u'%s\n' % msg)
+    except Exception:
+        pass
 
 
 def _log(msg):
@@ -289,7 +305,10 @@ def fly_santa(*args):
         _santa['t0'] = datetime.datetime.now()
         tm = _santa['timer']
         if tm is None:
-            tm = WinFormsTimer()
+            if WinFormsTimer is not None:
+                tm = WinFormsTimer()
+            else:
+                tm = DispatcherTimer()
             tm.Interval = 30
             tm.add_Tick(_santa_tick)
             _santa['timer'] = tm
@@ -303,6 +322,7 @@ def start(force=False):
     stop()
     if not (force or is_on()):
         _log('off (season/setting)')
+        _status(u'Гирлянда выключена настройкой (newyear = off).')
         return False
     try:
         brushes = [_brush(os.path.join(HERE, 'ny_body_A.png')), _brush(os.path.join(HERE, 'ny_body_B.png'))]
@@ -343,13 +363,20 @@ def start(force=False):
                 _log('blink: ' + traceback.format_exc())
 
         # Таймеры — WinForms (цикл Revit крутит их ровно); WPF-диспетчер Revit
-        # кормит DispatcherTimer неровно — мигание рвалось и подвисало.
-        t1 = WinFormsTimer()
-        t1.Interval = int(BLINK_S * 1000)
+        # кормит DispatcherTimer неровно — мигание ревалось и подвисало.
+        # Если System.Windows.Forms недоступен — откат на DispatcherTimer ленты.
+        def _new_timer(interval):
+            if WinFormsTimer is not None:
+                tm = WinFormsTimer()
+            else:
+                tm = DispatcherTimer()
+            tm.Interval = interval
+            return tm
+
+        t1 = _new_timer(int(BLINK_S * 1000))
         t1.add_Tick(blink)
         t1.Start()
-        t2 = WinFormsTimer()
-        t2.Interval = int(SANTA_EVERY_S * 1000)
+        t2 = _new_timer(int(SANTA_EVERY_S * 1000))
         t2.add_Tick(fly_santa)
         t2.Start()
         lst = ArrayList()
@@ -358,7 +385,15 @@ def start(force=False):
         AppDomain.CurrentDomain.SetData(KEY, lst)
         blink()
         _log('started')
+        _status(u'Гирлянда включена.\n'
+                u'таймер: %s\n'
+                u'вкладка XYZ: %s, панелей: %d\n'
+                u'картинки: %s\n'
+                u'Дед Мороз: раз в %d с, только на активной вкладке XYZ'
+                % ('WinForms' if WinFormsTimer is not None else 'WPF Dispatcher',
+                   TAB_ID, len(_panels()), HERE, SANTA_EVERY_S))
         return True
     except Exception:
         _log('start: ' + traceback.format_exc())
+        _status(u'Гирлянда НЕ запустилась:\n' + traceback.format_exc())
         return False
