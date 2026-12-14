@@ -51,10 +51,15 @@ STATUS = os.path.join(os.environ.get('TEMP', ''), 'zb_newyear_status.txt')
 def _status(msg):
     """Диагностика для пользователя: что с гирляндой (файл можно прислать инженеру)."""
     try:
-        with open(STATUS, 'w') as f:
+        import io
+        with io.open(STATUS, 'w', encoding='utf-8') as f:
             f.write(u'%s\n' % msg)
     except Exception:
-        pass
+        try:
+            with open(STATUS, 'w') as f:
+                f.write(u'%s\n' % msg)
+        except Exception:
+            pass
 
 
 def _log(msg):
