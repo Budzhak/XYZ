@@ -163,6 +163,8 @@ def stop():
 
 
 # ---------------------------------------------------------------- Дед Мороз
+# Идентификаторы в коде остались на английском (santa), но во всех текстах, логах и постах —
+# только «Дед Мороз». db 14.12.2026: смешивать «Санта» и «Дед Мороз» нельзя.
 _santa = {'win': None, 't0': None, 'x0': 0, 'x1': 0, 'y': 0, 'timer': None}
 
 
@@ -252,7 +254,7 @@ def _santa_tick(*args):
         except Exception:
             pass
         _santa['win'] = None
-        _log('santa: aborted (вкладка XYZ не активна)')
+        _log('Дед Мороз: прерван (вкладка XYZ не активна)')
         return
     k = (datetime.datetime.now() - _santa['t0']).total_seconds() / SANTA_FLIGHT_S
     rh = _santa.get('revit_hwnd') or 0
@@ -268,7 +270,7 @@ def _santa_tick(*args):
     w.Top = _santa['y'] + 3 * math.sin(k * math.pi * 4)
     if not _santa.get('logged'):
         _santa['logged'] = True
-        _log('santa tick ok: %s,%s aw=%s' % (w.Left, w.Top, w.ActualWidth))
+        _log('Дед Мороз летит: %s,%s aw=%s' % (w.Left, w.Top, w.ActualWidth))
 
 
 def fly_santa(*args):
@@ -327,7 +329,7 @@ def fly_santa(*args):
             _santa['timer'] = tm
         tm.Start()
     except Exception:
-        _log('santa: ' + traceback.format_exc())
+        _log('Дед Мороз: ' + traceback.format_exc())
 
 
 # ---------------------------------------------------------------- старт
