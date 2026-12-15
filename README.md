@@ -106,8 +106,8 @@
 > [!NOTE]
 > Если раньше ставили XYZ вручную, сначала закройте Revit и удалите старую папку `%APPDATA%\pyRevit\Extensions\XYZ.extension`.
 
-**Запасной способ — вручную:** скачайте архив последнего [релиза](https://github.com/Budzhak/XYZ/releases)
-или вверху этой страницы **Code → Download ZIP** (ветка `main`), распакуйте в `%APPDATA%\pyRevit\Extensions\`, переименуйте папку (`XYZ-main` или `XYZ-1.0`) в `XYZ.extension`, затем pyRevit → **Reload**.
+**Запасной способ — вручную:** вверху этой страницы **Code → Download ZIP** (ветка `main` — всегда актуальная версия),
+распакуйте в `%APPDATA%\pyRevit\Extensions\`, переименуйте папку (`XYZ-main`) в `XYZ.extension`, затем pyRevit → **Reload**. Старые версии — в [Релизах](https://github.com/Budzhak/XYZ/releases).
 
 ### 3. Место вкладки
 
