@@ -1,0 +1,9 @@
+title:
+  ru: "Обновить плагин"
+  en_us: "Update Plugin"
+tooltip:
+  ru: 'Забрать свежий код плагина XYZ с GitHub и перезагрузить pyRevit. Нужен, если обновление не прошло: локальные правки в папке плагина, плагин ставился из ZIP или просто давно не обновлялся.'
+  en_us: 'Fetch the latest XYZ plugin code from GitHub and reload pyRevit. Use when the normal update fails: local changes in the plugin folder, plugin installed from a ZIP, or just long outdated.'
+author: db
+version: 1.0.0
+icon: icon.png

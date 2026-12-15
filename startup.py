@@ -39,6 +39,34 @@ except NameError:
     _here = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'Extensions', u'XYZ.extension'.encode('utf-8') if sys.version_info[0] < 3 else u'XYZ.extension')
 _log('dir: ' + repr(_here))
 
+# ------------------------------------------------------------------
+# Самообновление плагина (db, 15.12.2026).
+# Reload в pyRevit сам код расширения с GitHub не тянет, поэтому пользователи
+# после «Обновить расширение» всё равно оставались на старой версии без
+# новогоднего оформления. Здесь обновляемся сами — до загрузки модулей,
+# чтобы один Reload дал актуальный плагин (код и состав кнопок).
+# Настройка xyz_settings 'auto_update' = False — отключить.
+# ------------------------------------------------------------------
+try:
+    _lib = os.path.join(_here, 'lib')
+    if _lib not in sys.path:
+        sys.path.append(_lib)
+    sys.modules.pop('xyz_selfupdate', None)
+    import xyz_selfupdate
+    _changed, _msg = xyz_selfupdate.update(_here)
+    _log('selfupdate: %s' % _msg)
+    if _changed:
+        # код на диске обновился — сбрасываем модули, чтобы в этой же сессии
+        # подхватилась новая версия
+        for _m in ('xyz_settings', 'xyz_newyear', 'xyz_forms', 'xyz_ctxpanel',
+                   'xyz_elev_marks', 'xyz_airbal', 'xyz_legend'):
+            sys.modules.pop(_m, None)
+        # и перезагружаем сессию pyRevit — тогда новые кнопки тоже появятся
+        # сразу, без второго нажатия Reload (задержка — чтобы лента успела собраться)
+        xyz_selfupdate.reload_pyrevit(8.0)
+except Exception:
+    _log('selfupdate: ' + traceback.format_exc())
+
 _OK = True
 try:
     import clr

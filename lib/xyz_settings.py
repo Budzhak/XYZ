@@ -19,7 +19,8 @@ if not os.path.exists(PATH) and os.path.exists(_OLD):
     except Exception:
         PATH = _OLD
 DEFAULTS = {'elev_marks_auto': False, 'tab_after_insert': False,
-            'newyear': 'on'}   # db 14.12.2026: гирлянда включена сразу у всех пользователей
+            'newyear': 'on',   # db 14.12.2026: гирлянда включена сразу у всех пользователей
+            'auto_update': True}   # db 15.12.2026: плагин сам обновляется с GitHub при Reload
 _cache = {'mtime': None, 'data': None}
 
 
