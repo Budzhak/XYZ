@@ -222,6 +222,18 @@ def _apply(brush, title):
             pass
 
 
+def _timer_on(tm):
+    """Включён ли таймер. У WinForms-таймера свойство Enabled, у WPF — IsEnabled."""
+    try:
+        return bool(tm.IsEnabled)
+    except Exception:
+        pass
+    try:
+        return bool(tm.Enabled)
+    except Exception:
+        return False
+
+
 def _alive():
     """Живы ли таймеры мигания и Деда Мороза."""
     lst = AppDomain.CurrentDomain.GetData(KEY)
@@ -229,7 +241,7 @@ def _alive():
         return False
     try:
         for tm in lst:
-            if not tm.IsEnabled:
+            if not _timer_on(tm):
                 return False
         return True
     except Exception:
@@ -517,7 +529,7 @@ def _watch(*args):
             return
         if _xyz_tab_active():
             _apply(_state.get('brush'), _state.get('title'))
-        if _state['watch'] % 15 == 0:
+        if _state['watch'] % 5 == 0:
             _status(status_text())
     except Exception:
         _log('watch: ' + traceback.format_exc())
@@ -526,8 +538,7 @@ def _watch(*args):
 def _start_watch():
     _stop_watch()
     try:
-        tm = DispatcherTimer()
-        tm.Interval = TimeSpan.FromSeconds(WATCH_S)
+        tm = _new_timer(int(WATCH_S * 1000))
         tm.add_Tick(_watch)
         tm.Start()
         AppDomain.CurrentDomain.SetData(WATCH_KEY, tm)
