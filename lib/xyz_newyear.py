@@ -1,21 +1,35 @@
 # -*- coding: utf-8 -*-
-"""Новогоднее оформление вкладки XYZ (db, 07.11.2026).
+"""Новогоднее оформление вкладки XYZ (db, 07.11.2026; починка 15.12.2026).
 
 Значки не трогаем — украшаем сами панели:
   * фон панелей: гирлянда по верхнему краю, снежинки, сугроб внизу (lib/ny/ny_body_A.png / _B.png,
-    240×160 — выше панели, поэтому по вертикали не повторяется); ёлочки — в полосе названий (ny_title_trees.png);
+    240x160 — выше панели, поэтому по вертикали не повторяется); ёлочки — в полосе названий (ny_title_trees.png);
   * гирлянда мигает: картинки A и B меняются раз в BLINK_S секунд (одна замена кисти на панель — Revit не тормозит);
   * раз в SANTA_EVERY_S секунд, если открыта вкладка XYZ, над лентой пролетает Дед Мороз на санях
-    (прозрачное окно поверх ленты, щелчки проходят сквозь него, ~5 с).
+    (прозрачное окно поверх ленты, щелчки проходят сквозь него, ~8 с).
 Включается сразу у всех (db 14.12.2026): режим 'auto' больше не ждёт 15.12.
 xyz_settings 'newyear': 'auto' (по умолчанию — включено) | 'on' | 'off'.
 Мигание: таймер 1 с на UI-потоке Revit (Dispatcher ленты), Background — не тормозит ленту.
 Дед Мороз: раз в 60 с, летит 8 с над лентой — только когда активна открытая вкладка XYZ
   (db 14.12.2026): на других вкладках Дед Мороз не появляется и не летит поверх них;
   если переключили вкладку во время полёта — полёт прерывается.
-Вызывается из startup.py: xyz_newyear.start(); при Reload старые таймеры останавливаются.
+
+ПОЧИНКА 15.12.2026 (пользователи жаловались: «новогоднее оформление не отображается»):
+  1. Старт был только из startup.py расширения — он выполняется один раз при загрузке
+     pyRevit. После «Обновить расширение» без Reload в сессии Revit остаётся старый
+     модуль, и оформление не включается. Теперь есть кнопка «Гирлянда»
+     (вкладка XYZ → панель «Новый год») — включает оформление сразу, без перезапуска Revit.
+  2. Сезонный гейт решался один раз при старте: сессия Revit, открытая 14.12, держала
+     «off» до перезапуска (в логах пользователей это и видно). Теперь 'auto' включён всегда,
+     а решение пересматривает watchdog каждые 2 с — смена настройки подхватывается сразу.
+  3. Лог и статус-файл уезжали в %TEMP% — во временную папку сессии Revit, там их не найти.
+     Теперь постоянный путь: %APPDATA%\\pyRevit\\zb_newyear.log и zb_newyear_status.txt.
+  4. Таймеры могли умереть (перестроение ленты, смена темы) — оформление пропадало навсегда.
+     Теперь watchdog каждые 2 с проверяет таймеры и чинит фон панелей.
+Вызывается из startup.py: xyz_newyear.start(); кнопка «Гирлянда»: xyz_newyear.toggle().
 """
 import os
+import sys
 import math
 import datetime
 import traceback
@@ -41,61 +55,97 @@ except Exception:
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ny')
 TAB_ID = u'XYZ'
 KEY = 'db_newyear_timers'
+WATCH_KEY = 'db_newyear_watch'
+WIN_KEY = 'db_newyear_santa_win'
 BLINK_S = 1.0
 SANTA_EVERY_S = 60        # db 14.12.2026: Дед Мороз — каждую минуту (было 300 с)
 SANTA_FLIGHT_S = 8.0
-LOG = os.path.join(os.environ.get('TEMP', ''), 'zb_newyear.log')
-STATUS = os.path.join(os.environ.get('TEMP', ''), 'zb_newyear_status.txt')
+WATCH_S = 2.0             # как часто watchdog проверяет таймеры и настройку
+LOG_MAX = 400000          # лог не должен расти бесконечно
+VERSION = u'2.1 / 15.12.2026'
+
+# Файлы диагностики — постоянный путь. Раньше писали в %TEMP%, а Revit даёт каждой
+# сессии свою временную папку: пользователь файл не находил и прислать не мог.
+try:
+    HOME = os.path.expanduser('~')
+except Exception:
+    HOME = ''
+if not HOME:
+    HOME = os.environ.get('USERPROFILE', '')
+PYREVIT_DIR = os.path.join(HOME, 'AppData', 'Roaming', 'pyRevit')
+LOG = os.path.join(PYREVIT_DIR, 'zb_newyear.log')
+STATUS = os.path.join(PYREVIT_DIR, 'zb_newyear_status.txt')
+
+_state = {'brush': None, 'title': None, 'n': 0, 'watch': 0, 'started': None}
 
 
-def _status(msg):
-    """Диагностика для пользователя: что с гирляндой (файл можно прислать инженеру)."""
-    paths = [STATUS]
+# ------------------------------------------------------------------ файлы
+def _ensure_dir(d):
     try:
-        appdata = os.environ.get('APPDATA', '')
-        if appdata:
-            paths.append(os.path.join(appdata, 'pyRevit', 'zb_newyear_status.txt'))
+        if d and not os.path.isdir(d):
+            os.makedirs(d)
+        return True
     except Exception:
-        pass
-    for p in paths:
+        return False
+
+
+def _write(path, text, append=False):
+    """Записать текст в файл (UTF-8). True — записали."""
+    try:
+        import io
+        with io.open(path, 'a' if append else 'w', encoding='utf-8') as f:
+            f.write(text)
+        return True
+    except Exception:
         try:
-            import io
-            with io.open(p, 'w', encoding='utf-8') as f:
-                f.write(u'%s\n' % msg)
+            with open(path, 'a' if append else 'w') as f:
+                f.write(text)
+            return True
         except Exception:
-            try:
-                with open(p, 'w') as f:
-                    f.write(u'%s\n' % msg)
-            except Exception:
-                pass
+            return False
 
 
 def _log(msg):
+    """Лог в постоянный файл; если он недоступен — в %TEMP%."""
     try:
-        import io
-        with io.open(LOG, 'a', encoding='utf-8') as f:
-            f.write(u'%s %s\n' % (datetime.datetime.now().strftime('%d.%m %H:%M:%S'), msg))
+        line = u'%s %s\n' % (datetime.datetime.now().strftime('%d.%m %H:%M:%S'), msg)
+    except Exception:
+        line = u'%s\n' % repr(msg)
+    _ensure_dir(PYREVIT_DIR)
+    try:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > LOG_MAX:
+            os.remove(LOG)
     except Exception:
         pass
+    if not _write(LOG, line, append=True):
+        _write(os.path.join(os.environ.get('TEMP', ''), 'zb_newyear.log'), line, append=True)
+
+
+def _status(msg):
+    """Диагностика для пользователя: постоянный файл, который можно прислать инженеру."""
+    _ensure_dir(PYREVIT_DIR)
+    if not _write(STATUS, u'%s\n' % msg):
+        _write(os.path.join(os.environ.get('TEMP', ''), 'zb_newyear_status.txt'), u'%s\n' % msg)
+
+
+# ------------------------------------------------------------------ настройка
+def _mode():
+    """Текущий режим из настроек: 'auto' | 'on' | 'off'."""
+    try:
+        import xyz_settings
+        return (xyz_settings.get('newyear') or 'auto')
+    except Exception:
+        return 'auto'
 
 
 def is_on(today=None):
-    mode = 'auto'
-    try:
-        import xyz_settings
-        mode = (xyz_settings.get('newyear') or 'auto')
-    except Exception:
-        pass
-    if mode == 'off':
+    """Включено ли оформление. db 14.12.2026: 'auto' больше не ждёт 15.12 — включено сразу у всех."""
+    if _mode() == 'off':
         return False
-    # db 14.12.2026: 'auto' больше не ждёт 15.12 — включено сразу у всех.
-    # 'off' в личных настройках по-прежнему выключает гирлянду.
-    if mode == 'on':
-        return True
-    d = today or datetime.date.today()
     return True
 
 
+# ------------------------------------------------------------------ картинки
 def _bitmap(path):
     fs = FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
     try:
@@ -123,6 +173,7 @@ def _brush(path):
     return b
 
 
+# ------------------------------------------------------------------ лента
 def _panels():
     rib = ComponentManager.Ribbon
     if rib is None:
@@ -131,6 +182,84 @@ def _panels():
         if t.Id == TAB_ID:
             return list(t.Panels)
     return []
+
+
+def _xyz_tab():
+    try:
+        rib = ComponentManager.Ribbon
+        if rib is None:
+            return None
+        for t in rib.Tabs:
+            if t.Id == TAB_ID:
+                return t
+    except Exception:
+        pass
+    return None
+
+
+def _xyz_tab_active():
+    """Активна ли открытая вкладка XYZ (db 14.12.2026: Дед Мороз только на ней)."""
+    try:
+        rib = ComponentManager.Ribbon
+        if rib is None:
+            return False
+        tab = rib.ActiveTab
+        return bool(tab is not None and tab.Id == TAB_ID)
+    except Exception:
+        return False
+
+
+def _apply(brush, title):
+    """Фон панелей вкладки XYZ + ёлочки в заголовках панелей."""
+    if brush is None:
+        return
+    for p in _panels():
+        try:
+            p.CustomPanelBackground = brush
+            if title is not None and p.CustomPanelTitleBarBackground is not title:
+                p.CustomPanelTitleBarBackground = title
+        except Exception:
+            pass
+
+
+def _alive():
+    """Живы ли таймеры мигания и Деда Мороза."""
+    lst = AppDomain.CurrentDomain.GetData(KEY)
+    if lst is None:
+        return False
+    try:
+        for tm in lst:
+            if not tm.IsEnabled:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _mark_tab():
+    """Ёлочка в названии вкладки — видно, что гирлянда включена и версия новая."""
+    try:
+        t = _xyz_tab()
+        if t is None:
+            return
+        title = u'%s' % (t.Title or u'')
+        if u'\U0001F384' in title:
+            return
+        t.Title = title + u' \U0001F384'
+    except Exception:
+        _log('mark tab: ' + traceback.format_exc())
+
+
+# ------------------------------------------------------------------ остановка
+def _stop_watch():
+    """Остановить watchdog (он живёт отдельно от таймеров мигания)."""
+    try:
+        tm = AppDomain.CurrentDomain.GetData(WATCH_KEY)
+        if tm is not None:
+            tm.Stop()
+        AppDomain.CurrentDomain.SetData(WATCH_KEY, None)
+    except Exception:
+        pass
 
 
 def stop():
@@ -143,15 +272,20 @@ def stop():
             except Exception:
                 pass
         AppDomain.CurrentDomain.SetData(KEY, None)
-    # окно Деда Мороза не в списке таймеров — закрываем иначе оно зависает на экране
+    # окно Деда Мороза не в списке таймеров — закрываем (лежит в AppDomain, иначе после
+    # Reload остаётся висеть на экране)
     try:
-        w = _santa.get('win')
+        w = AppDomain.CurrentDomain.GetData(WIN_KEY)
         if w is not None:
             w.Close()
-            _santa['win'] = None
+        AppDomain.CurrentDomain.SetData(WIN_KEY, None)
+    except Exception:
+        pass
+    try:
         tm = _santa.get('timer')
         if tm is not None:
             tm.Stop()
+        _santa['win'] = None
     except Exception:
         pass
     for p in _panels():
@@ -230,18 +364,6 @@ def _set_owner(win, owner_hwnd):
         _log('set_owner: ' + traceback.format_exc())
 
 
-def _xyz_tab_active():
-    """Активна ли открытая вкладка XYZ (db 14.12.2026: Дед Мороз только на ней)."""
-    try:
-        rib = ComponentManager.Ribbon
-        if rib is None:
-            return False
-        tab = rib.ActiveTab
-        return bool(tab is not None and tab.Id == TAB_ID)
-    except Exception:
-        return False
-
-
 def _santa_tick(*args):
     w = _santa['win']
     if w is None:
@@ -254,6 +376,10 @@ def _santa_tick(*args):
         except Exception:
             pass
         _santa['win'] = None
+        try:
+            AppDomain.CurrentDomain.SetData(WIN_KEY, None)
+        except Exception:
+            pass
         _log('Дед Мороз: прерван (вкладка XYZ не активна)')
         return
     k = (datetime.datetime.now() - _santa['t0']).total_seconds() / SANTA_FLIGHT_S
@@ -265,6 +391,10 @@ def _santa_tick(*args):
         except Exception:
             pass
         _santa['win'] = None
+        try:
+            AppDomain.CurrentDomain.SetData(WIN_KEY, None)
+        except Exception:
+            pass
         return
     w.Left = _santa['x0'] + (_santa['x1'] - _santa['x0']) * k
     w.Top = _santa['y'] + 3 * math.sin(k * math.pi * 4)
@@ -318,6 +448,10 @@ def fly_santa(*args):
         _santa['win'] = win
         _santa['logged'] = False
         _santa['t0'] = datetime.datetime.now()
+        try:
+            AppDomain.CurrentDomain.SetData(WIN_KEY, win)
+        except Exception:
+            pass
         tm = _santa['timer']
         if tm is None:
             if WinFormsTimer is not None:
@@ -332,54 +466,104 @@ def fly_santa(*args):
         _log('Дед Мороз: ' + traceback.format_exc())
 
 
-# ---------------------------------------------------------------- старт
-def _xyz_tab():
+# ------------------------------------------------------------------ статус
+def status_text():
+    """Текст статуса для кнопки «Гирлянда» и для файла диагностики."""
     try:
-        rib = ComponentManager.Ribbon
-        if rib is None:
-            return None
-        for t in rib.Tabs:
-            if t.Id == TAB_ID:
-                return t
+        alive = _alive()
+        return (u'Гирлянда: %s\n'
+                u'версия: %s\n'
+                u'режим в настройках: %s\n'
+                u'таймеры живые: %s\n'
+                u'миганий: %d\n'
+                u'вкладка XYZ: панелей %d, активна %s\n'
+                u'картинки: %s\n'
+                u'Дед Мороз: раз в %d с, только на активной вкладке XYZ\n'
+                u'лог: %s\n'
+                u'проверено: %s'
+                % (u'включена' if alive else u'выключена',
+                   VERSION,
+                   _mode(),
+                   u'да' if alive else u'нет',
+                   _state.get('n', 0),
+                   len(_panels()),
+                   u'да' if _xyz_tab_active() else u'нет',
+                   HERE,
+                   SANTA_EVERY_S,
+                   LOG,
+                   datetime.datetime.now().strftime('%d.%m.%Y %H:%M:%S')))
     except Exception:
-        pass
-    return None
+        return u'Гирлянда: состояние неизвестно'
 
 
-def _mark_tab():
-    """Ёлочка в названии вкладки — видно, что гирлянда включена и версия новая."""
+# ------------------------------------------------------------------ watchdog
+def _watch(*args):
+    """Сторож каждые WATCH_S секунд: чинит таймеры, фон панелей и реакцию на настройку.
+
+    Без него оформление пропадало навсегда: таймер мигания умирал (перестроение ленты,
+    смена темы), а настройка newyear=off/on пересматривалась только при старте Revit.
+    """
     try:
-        t = _xyz_tab()
-        if t is None:
+        _state['watch'] = _state.get('watch', 0) + 1
+        if not is_on():
+            if _alive():
+                _log('watch: настройка newyear = off — останавливаю')
+                stop()
+                _status(u'Гирлянда выключена настройкой (newyear = off).')
             return
-        title = u'%s' % (t.Title or u'')
-        if u'\U0001F384' in title:
+        if not _alive():
+            _log('watch: таймеры не работают — перезапускаю')
+            start()
             return
-        t.Title = title + u' \U0001F384'
+        if _xyz_tab_active():
+            _apply(_state.get('brush'), _state.get('title'))
+        if _state['watch'] % 15 == 0:
+            _status(status_text())
     except Exception:
-        _log('mark tab: ' + traceback.format_exc())
+        _log('watch: ' + traceback.format_exc())
+
+
+def _start_watch():
+    _stop_watch()
+    try:
+        tm = DispatcherTimer()
+        tm.Interval = TimeSpan.FromSeconds(WATCH_S)
+        tm.add_Tick(_watch)
+        tm.Start()
+        AppDomain.CurrentDomain.SetData(WATCH_KEY, tm)
+    except Exception:
+        _log('watch start: ' + traceback.format_exc())
+
+
+# ------------------------------------------------------------------ старт
+def _new_timer(interval):
+    """Таймер: WinForms (цикл Revit крутит их ровно); WPF-диспетчер Revit кормит
+    DispatcherTimer неровно — мигание ревалось и подвисало. Нет WinForms — откат на WPF."""
+    if WinFormsTimer is not None:
+        tm = WinFormsTimer()
+    else:
+        tm = DispatcherTimer()
+    tm.Interval = interval
+    return tm
 
 
 def start(force=False):
+    """Включить оформление. force=True — включить, даже если выключено настройкой."""
+    _stop_watch()        # старый сторож — иначе он успеет перезапустить таймеры, которые мы сейчас гасим
     stop()
     if not (force or is_on()):
         _log('off (season/setting)')
         _status(u'Гирлянда выключена настройкой (newyear = off).')
         return False
     try:
-        brushes = [_brush(os.path.join(HERE, 'ny_body_A.png')), _brush(os.path.join(HERE, 'ny_body_B.png'))]
+        brushes = [_brush(os.path.join(HERE, 'ny_body_A.png')),
+                   _brush(os.path.join(HERE, 'ny_body_B.png'))]
         title = _brush(os.path.join(HERE, 'ny_title_trees.png'))
-        state = {'i': 0}
-
-        def _ui_dispatcher():
-            """Диспетчер UI-потока Revit (лента). Таймеры живут на нём."""
-            try:
-                rib = ComponentManager.Ribbon
-                if rib is not None:
-                    return rib.Dispatcher
-            except Exception:
-                pass
-            return Dispatcher.CurrentDispatcher
+        _state['brush'] = brushes[0]
+        _state['title'] = title
+        _state['n'] = 0
+        _state['watch'] = 0
+        _state['started'] = datetime.datetime.now()
 
         def blink(*args):
             try:
@@ -393,27 +577,20 @@ def start(force=False):
                 state['last'] = now
                 state['i'] ^= 1
                 b = brushes[state['i']]
+                _state['brush'] = b
                 for p in _panels():
                     p.CustomPanelBackground = b
                     if p.CustomPanelTitleBarBackground is not title:
                         p.CustomPanelTitleBarBackground = title
                 work = (datetime.datetime.now() - now).total_seconds()
                 state['n'] = state.get('n', 0) + 1
+                _state['n'] = state['n']
                 if state['n'] % 10 == 0:
                     _log('blink x%d dt=%.2f work=%.3f' % (state['n'], dt, work))
             except Exception:
                 _log('blink: ' + traceback.format_exc())
 
-        # Таймеры — WinForms (цикл Revit крутит их ровно); WPF-диспетчер Revit
-        # кормит DispatcherTimer неровно — мигание ревалось и подвисало.
-        # Если System.Windows.Forms недоступен — откат на DispatcherTimer ленты.
-        def _new_timer(interval):
-            if WinFormsTimer is not None:
-                tm = WinFormsTimer()
-            else:
-                tm = DispatcherTimer()
-            tm.Interval = interval
-            return tm
+        state = {'i': 0, 'n': 0, 'last': None}
 
         t1 = _new_timer(int(BLINK_S * 1000))
         t1.add_Tick(blink)
@@ -425,18 +602,38 @@ def start(force=False):
         lst.Add(t1)
         lst.Add(t2)
         AppDomain.CurrentDomain.SetData(KEY, lst)
+        # фон ставим сразу, даже если вкладка XYZ сейчас не активна — чтобы к моменту
+        # открытия вкладки оформление уже было видно
+        _apply(brushes[0], title)
         blink()
         _mark_tab()
-        _log('started')
-        _status(u'Гирлянда включена.\n'
-                u'таймер: %s\n'
-                u'вкладка XYZ: %s, панелей: %d\n'
-                u'картинки: %s\n'
-                u'Дед Мороз: раз в %d с, только на активной вкладке XYZ'
-                % ('WinForms' if WinFormsTimer is not None else 'WPF Dispatcher',
-                   TAB_ID, len(_panels()), HERE, SANTA_EVERY_S))
+        _start_watch()
+        _log('started (v%s, режим %s)' % (VERSION, _mode()))
+        _status(status_text())
         return True
     except Exception:
         _log('start: ' + traceback.format_exc())
         _status(u'Гирлянда НЕ запустилась:\n' + traceback.format_exc())
+        return False
+
+
+def toggle():
+    """Кнопка «Гирлянда»: включить/выключить оформление. True — включено."""
+    try:
+        import xyz_settings
+        mode = _mode()
+        if mode == 'off':
+            xyz_settings.set('newyear', 'on')
+            ok = start()
+            _log('toggle: включено кнопкой')
+            return bool(ok)
+        xyz_settings.set('newyear', 'off')
+        _stop_watch()
+        stop()
+        _log('toggle: выключено кнопкой')
+        _status(u'Гирлянда выключена по кнопке (newyear = off).')
+        return False
+    except Exception:
+        _log('toggle: ' + traceback.format_exc())
+        _status(u'Гирлянда: сбой переключения:\n' + traceback.format_exc())
         return False
