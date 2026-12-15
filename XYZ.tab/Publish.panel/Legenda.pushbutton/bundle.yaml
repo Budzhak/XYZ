@@ -1,0 +1,13 @@
+title:
+  ru: "Легенда\nобозначений"
+  en_us: "Symbol\nLegend"
+tooltip:
+  ru: |-
+    Собирает, какие типы элементов реально видны на видах выбранных листов, и строит ведомость условных обозначений: обозначение (компонент легенды), наименование, примечание (системы, количество).
+    Сначала проба — таблица в окне и в Excel; легенда создаётся только по кнопке «Создать легенду» (одна транзакция, Ctrl+Z).
+  en_us: |-
+    Reads which element types are actually visible on the views of the selected sheets and builds a symbol legend: symbol (legend component), description, note (systems, count).
+    Preview first; the legend view is created only on "Create legend" (single transaction, Ctrl+Z).
+author: db
+version: 0.1.0
+icon: icon.png

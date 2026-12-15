@@ -1,0 +1,13 @@
+title:
+  ru: Воздушный баланс
+  en_us: Air Balance
+tooltip:
+  ru: |-
+    Воздушный баланс помещений — приток и вытяжка из воздухораспределителей модели против расчёта в параметрах пространств.
+    1) Где и что считать — уровни или выделенные пространства, параметры расчётного притока и вытяжки, типы систем (рециркуляция кондиционеров — отдельно), допуск.
+    2) Проба — помещения, небаланс, переток через двери (в том числе из связей IFC), распределители; «В Excel».
+    Пока не нажато «Применить», модель не меняется. «Применить» — раскраска плана фильтрами «db_Баланс_…» и стрелки перетока у дверей одного помещения. Отмена — Ctrl+Z.
+  en_us: Room air balance. Compares supply and exhaust of air terminals with the design values of MEP spaces, estimates transfer air through doors (including linked IFC doors), colours the plan with view filters.
+author: db
+version: 0.1.0
+icon: icon.png
