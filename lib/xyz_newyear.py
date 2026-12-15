@@ -47,7 +47,15 @@ from Autodesk.Windows import ComponentManager
 
 # Таймеры: WinForms (ровный цикл в Revit). Если System.Windows.Forms недоступен —
 # откат на WPF DispatcherTimer, чтобы гирлянда не пропадала совсем.
+# db 15.12.2026: без AddReference сборка System.Windows.Forms не подхватывалась
+# в новой сессии IronPython — WinFormsTimer был None, и WPF-таймеру мы давали int
+# вместо TimeSpan → «TypeError: expected TimeSpan, got int» → гирлянда не
+# запускалась вообще (и у db, и у пользователей).
 try:
+    try:
+        clr.AddReference('System.Windows.Forms')
+    except Exception:
+        pass
     from System.Windows.Forms import Timer as WinFormsTimer
 except Exception:
     WinFormsTimer = None
@@ -466,11 +474,7 @@ def fly_santa(*args):
             pass
         tm = _santa['timer']
         if tm is None:
-            if WinFormsTimer is not None:
-                tm = WinFormsTimer()
-            else:
-                tm = DispatcherTimer()
-            tm.Interval = 30
+            tm = _new_timer(30)          # db 15.12.2026: WPF ждёт TimeSpan, WinForms — int
             tm.add_Tick(_santa_tick)
             _santa['timer'] = tm
         tm.Start()
@@ -549,12 +553,15 @@ def _start_watch():
 # ------------------------------------------------------------------ старт
 def _new_timer(interval):
     """Таймер: WinForms (цикл Revit крутит их ровно); WPF-диспетчер Revit кормит
-    DispatcherTimer неровно — мигание ревалось и подвисало. Нет WinForms — откат на WPF."""
+    DispatcherTimer неровно — мигание ревалось и подвисало. Нет WinForms — откат на WPF.
+    db 15.12.2026: WinForms-таймеру Interval — int (мс), WPF DispatcherTimer — TimeSpan.
+    Раньше обоим давали int → «expected TimeSpan, got int» → гирлянда не стартовала."""
     if WinFormsTimer is not None:
         tm = WinFormsTimer()
-    else:
-        tm = DispatcherTimer()
-    tm.Interval = interval
+        tm.Interval = int(interval)
+        return tm
+    tm = DispatcherTimer()
+    tm.Interval = TimeSpan.FromMilliseconds(int(interval))
     return tm
 
 
