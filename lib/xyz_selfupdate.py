@@ -328,9 +328,18 @@ def reload_pyrevit(delay_s=2.0):
         _log('reload: нет pyrevit.loader.sessionmgr')
         return False
     try:
-        from System.Windows.Threading import DispatcherTimer, TimeSpan
-        timer = DispatcherTimer()
-        timer.Interval = TimeSpan.FromSeconds(delay_s)
+        from System import TimeSpan
+        try:
+            from System.Windows.Forms import Timer as WinFormsTimer
+        except Exception:
+            WinFormsTimer = None
+        if WinFormsTimer is not None:
+            timer = WinFormsTimer()
+            timer.Interval = int(delay_s * 1000)
+        else:
+            from System.Windows.Threading import DispatcherTimer
+            timer = DispatcherTimer()
+            timer.Interval = TimeSpan.FromSeconds(delay_s)
         state = {'done': False}
 
         def _do(*args):
@@ -346,6 +355,7 @@ def reload_pyrevit(delay_s=2.0):
 
         timer.add_Tick(_do)
         timer.Start()
+        _log('reload: запланирован через %.1f с' % delay_s)
         return True
     except Exception:
         _log('reload: ' + traceback.format_exc())
