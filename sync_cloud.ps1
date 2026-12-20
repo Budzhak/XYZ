@@ -62,7 +62,8 @@ if (-not $sha) {
 if (-not $sha) { $sha = 'без git' }
 
 # ---------------------------------------------------------------- файлы
-$skipDirs = '\\(\.git|__pycache__|zb_tmp|zb_backup)\\'
+# (.git, кэш, zb_tmp — служебное: в облачную копию не идёт)
+$skipDirs = '(^|\\)(\.git|__pycache__|zb_tmp|zb_backup)(\\|$)'
 $src = @{}
 foreach ($f in Get-ChildItem -LiteralPath $SrcDir -Recurse -File -Force -ErrorAction SilentlyContinue) {
     $rel = $f.FullName.Substring($SrcDir.Length).TrimStart('\')
@@ -101,6 +102,21 @@ if (-not $NoDelete) {
         catch { }
     }
     Say ('убрано из облака устаревших файлов: ' + $removed)
+    # пустые папки (например, остатки .git) — тоже прочь
+    foreach ($d in @(Get-ChildItem -LiteralPath $CloudExt -Recurse -Directory -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending)) {
+        $rel = $d.FullName.Substring($CloudExt.Length).TrimStart('\')
+        if ($rel -match $skipDirs) { continue }
+        if (@(Get-ChildItem -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+            try { Remove-Item -LiteralPath $d.FullName -Force -Recurse -ErrorAction Stop } catch { }
+        }
+    }
+    # служебные папки, которые в облаке быть не должны
+    foreach ($name in @('.git', '__pycache__', 'zb_tmp', 'zb_backup')) {
+        $p = Join-Path $CloudExt $name
+        if (Test-Path $p) {
+            try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop; Say ('убрана служебная папка из облака: ' + $name) } catch { }
+        }
+    }
 }
 
 # ---------------------------------------------------------------- метка (последним)

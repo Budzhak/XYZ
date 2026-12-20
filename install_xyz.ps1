@@ -45,9 +45,15 @@ param(
     [string]$CloudExt  = 'D:\Yandex.Disk\REVIT\Приложения и плагины\pyRevit\Расширения\XYZ.extension',
     [string]$Source    = 'auto',
     [string]$DiffOut   = '',
+    [string]$PyRevitDir = '',
     [switch]$NoCloud,
     [switch]$Pause
 )
+
+# папка pyRevit (где живут штампы троттлинга и отметка версии):
+# по умолчанию — родитель папки расширений; в песочнице — своя,
+# чтобы прогон не трогал настоящий %APPDATA%
+if (-not $PyRevitDir) { $PyRevitDir = Split-Path (Split-Path $ExtDir -Parent) -Parent }
 
 # 'Continue', а не 'Stop': git и Invoke-WebRequest пишут в stderr обычные
 # сообщения (Cloning into..., progress), а при 'Stop' PowerShell считает их
@@ -82,7 +88,7 @@ function Get-RelFiles($dir) {
     # относительные пути файлов папки; без .git, кэша и копий инженера
     if (-not (Test-Path $dir)) { return @() }
     $out = @()
-    $skip = '\\(\.git|__pycache__|zb_tmp|zb_backup)\\'
+    $skip = '(^|\\)(\.git|__pycache__|zb_tmp|zb_backup)(\\|$)'
     foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue) {
         $rel = $f.FullName.Substring($dir.Length).TrimStart('\')
         if ($rel -match $skip) { continue }
@@ -282,8 +288,9 @@ if ($useCloud) {
     # метка версии: чтобы первый Reload не перезаписывал всё заново
     $marker = Join-Path $CloudPath 'cloud_version.txt'
     if (Test-Path $marker) {
-        $stampFile = Join-Path (Join-Path $env:APPDATA 'pyRevit') 'zb_cloud_stamp.txt'
+        $stampFile = Join-Path $PyRevitDir 'zb_cloud_stamp.txt'
         try {
+            if (-not (Test-Path $PyRevitDir)) { New-Item -ItemType Directory -Force -Path $PyRevitDir | Out-Null }
             Copy-Item -LiteralPath $marker -Destination $stampFile -Force
             Say ('метка версии облака применена: ' + (Get-Content -LiteralPath $marker -Raw).Trim())
         } catch { }
@@ -367,7 +374,7 @@ if ($removed.Count -gt 0) { Say ('убраны старые папки пане�
 
 # 7) снять штампы троттлинга — иначе следующий Reload будет пропущен
 foreach ($f in @('zb_update_stamp.txt', 'zb_update_stamp_ok.txt')) {
-    $p = Join-Path (Join-Path $env:APPDATA 'pyRevit') $f
+    $p = Join-Path $PyRevitDir $f
     if (Test-Path $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; Say ('снят троттлинг: ' + $f) }
 }
 
