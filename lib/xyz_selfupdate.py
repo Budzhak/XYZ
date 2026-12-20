@@ -46,6 +46,13 @@ LOG = os.path.join(PYREVIT_DIR, 'zb_update.log')
 STAMP = os.path.join(PYREVIT_DIR, 'zb_update_stamp.txt')       # последняя попытка
 STAMP_OK = os.path.join(PYREVIT_DIR, 'zb_update_stamp_ok.txt')  # последний успех
 BACKUP = os.path.join(PYREVIT_DIR, 'zb_backup')
+# облачный отчёт — общая папка на обоих ПК: туда пишем, что сделало
+# самообновление, чтобы состояние второго ПК было видно без переписки.
+# Папка лежит ВНЕ облачной копии расширения, чтобы синхронизация копии её
+# не затирала.
+CLOUD_DIR = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
+CLOUD_LOG = os.path.join(CLOUD_DIR, 'status.log')
+VERSION_FILE = os.path.join(PYREVIT_DIR, 'zb_version.txt')   # sha последнего обновления
 MIN_INTERVAL = 90           # не чаще раза в полторы минуты после успеха
 FAIL_INTERVAL = 20          # после неудачи — повтор не раньше, чем через 20 с
 TIMEOUT = 30                # секунд на одну операцию
@@ -63,6 +70,11 @@ def _log(msg):
             os.makedirs(PYREVIT_DIR)
         with io.open(LOG, 'a', encoding='utf-8') as f:
             f.write(u'%s %s\n' % (datetime.datetime.now().strftime('%d.%m %H:%M:%S'), msg))
+    except Exception:
+        pass
+    try:
+        # та же строка — в облако: видно, что происходит на этом ПК, с любого другого
+        cloud_report(msg)
     except Exception:
         pass
 
@@ -121,6 +133,27 @@ def _throttled():
     if not ok and last and (now - last) < FAIL_INTERVAL:
         return True
     return False
+
+
+def cloud_report(text):
+    """Отчёт о работе самообновления — в облачную папку (если диск подключён).
+
+    Облачная папка одна и та же на обоих ПК: по этому файлу видно состояние
+    второго ПК, не прося инженера ничего пересылать. В строке — имя ПК.
+    """
+    try:
+        import io
+        if not os.path.isdir(CLOUD_DIR):
+            parent = os.path.dirname(CLOUD_DIR)
+            if not os.path.isdir(parent):
+                return False
+            os.makedirs(CLOUD_DIR)
+        pc = os.environ.get('COMPUTERNAME', '?')
+        with io.open(CLOUD_LOG, 'a', encoding='utf-8') as f:
+            f.write(u'%s [%s] %s\n' % (datetime.datetime.now().strftime('%d.%m %H:%M:%S'), pc, text))
+        return True
+    except Exception:
+        return False
 
 
 def _stamp(success):
@@ -196,11 +229,17 @@ def _find_git():
         pass
     cands = []
     try:
+        import glob
         base = os.environ.get('LOCALAPPDATA', '')
         if base:
             cands.append(os.path.join(base, 'Programs', 'Git', 'cmd', 'git.exe'))
-            cands.append(os.path.join(base, 'GitHubDesktop', 'app-3.6.11',
-                                      'resources', 'app', 'git', 'cmd', 'git.exe'))
+            # GitHub Desktop ставит git внутрь себя: версия папки меняется
+            # (app-3.6.11 -> app-3.7.x), поэтому ищем по шаблону, а не по
+            # точному имени — иначе на чужом ПК git не найдётся
+            pat = os.path.join(base, 'GitHubDesktop', 'app-*',
+                               'resources', 'app', 'git', 'cmd', 'git.exe')
+            for p in sorted(glob.glob(pat), reverse=True):
+                cands.append(p)
     except Exception:
         pass
     cands.append(r'C:\Program Files\Git\cmd\git.exe')
@@ -303,6 +342,8 @@ def _git_update(ext, git, hard=False):
                 pass
     code, out = _run([git, 'rev-parse', 'HEAD'], cwd=ext, timeout=10)
     after = (out or '').strip().splitlines()[-1].strip() if out else ''
+    if after:
+        _write(VERSION_FILE, after)
     msg = 'обновлено %s -> %s (ветка %s)' % (before[:7] or '?', after[:7] or '?', branch)
     if restored:
         msg += '; локальные правки сохранены: %d (копия в %s)' % (len(restored), _backup_dir())
@@ -334,6 +375,30 @@ def _zip_url(ext):
     if url.endswith('.git'):
         url = url[:-4]
     return url + '/archive/refs/heads/main.zip'
+
+
+def _remote_sha(ext, timeout=10):
+    """SHA последнего коммита main в GitHub.
+
+    Нужен для режима без git: чтобы не качать весь архив при каждом Reload,
+    достаточно узнать, изменился ли код.
+    """
+    try:
+        url = _repo_url(ext)
+        if url.endswith('.git'):
+            url = url[:-4]
+        parts = [p for p in url.replace('https://', '').replace('http://', '').split('/') if p]
+        if len(parts) < 2:
+            return ''
+        api = 'https://api.github.com/repos/%s/%s/commits/main' % (parts[-2], parts[-1])
+        data = _fetch(api, timeout)
+        if not isinstance(data, str):
+            data = data.decode('utf-8', 'replace')
+        import json
+        j = json.loads(data)
+        return str(j.get('sha') or '')
+    except Exception:
+        return ''
 
 
 def _fetch(url, timeout):
@@ -370,6 +435,10 @@ def _zip_update(ext):
     import tempfile
     import socket
     socket.setdefaulttimeout(TIMEOUT)
+    # дешёвый проверки: если код на GitHub не менялся — архив не качаем
+    sha = _remote_sha(ext)
+    if sha and sha == _read(VERSION_FILE):
+        return False, 'уже актуально (%s)' % sha[:7]
     url = _zip_url(ext)
     tmp = tempfile.mkdtemp(prefix='xyz_up_')
     try:
@@ -438,7 +507,11 @@ def _zip_update(ext):
         except Exception:
             pass
         if changed or removed:
+            if sha:
+                _write(VERSION_FILE, sha)
             return True, 'обновлено из ZIP: файлов %d, удалено лишних %d' % (changed, removed)
+        if sha:
+            _write(VERSION_FILE, sha)
         return False, 'уже актуально'
     except Exception:
         _log('zip update: ' + traceback.format_exc())
