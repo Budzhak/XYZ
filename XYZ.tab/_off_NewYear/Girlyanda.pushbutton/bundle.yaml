@@ -1,0 +1,9 @@
+title:
+  ru: Гирлянда
+  en_us: Garland
+tooltip:
+  ru: Включает или выключает гирлянду и Деда Мороза с оленями. На вкладке XYZ сани пролетают сразу после включения и затем каждую минуту.
+  en_us: Toggle the lights and sleigh on the XYZ tab. The sleigh flies by immediately and then once a minute.
+author: db
+version: 2.2.0
+icon: icon.png

@@ -1,0 +1,9 @@
+title:
+  ru: "Длина\nвыноски"
+  en_us: "Leader\nLength"
+tooltip:
+  ru: 'Выделите марки и нажмите кнопку: у всех выделенных марок изменится длина выноски — марка с текстом встанет ближе к точке привязки или дальше от неё. Точки привязки (концы выноски) не меняются, сторона и направление сохраняются. Длина — в мм на листе, запоминается.'
+  en_us: 'Select tags and press: the leader length changes for all selected tags, the anchor points stay where they are.'
+author: db
+version: 1.0.0
+icon: icon.png

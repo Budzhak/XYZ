@@ -1,0 +1,9 @@
+title:
+  ru: "Марка\nс выноской"
+  en_us: "Tag with\nLeader"
+tooltip:
+  ru: 'Щёлкните марку, потом точку на элементе, потом сторону, с которой марка. Марка встанет строго по горизонтали или по вертикали от точки на элементе, выноска прямая, без излома. Длина выноски спрашивается в окне при запуске и действует до двойного Esc. Shift + левая кнопка мыши: длина выноски не задаётся - она равна расстоянию между точкой на элементе (первый клик) и позицией марки (второй клик). Shift можно удерживать при запуске (окно не спросит) или на втором клике (только эта марка). Один Esc - отмена шага, два Esc - выход. Каждая марка - свой Ctrl+Z.'
+  en_us: 'Click a tag, then the point on the element, then the side. The tag is placed strictly vertical or horizontal from that point, the leader is straight, no elbow. The leader length is asked at start and works until double Esc. Shift + left click: the length is not asked - it equals the distance between the point on the element (first click) and the tag position (second click). Hold Shift at start (no dialog) or on the second click (this tag only).'
+author: db
+version: 1.1.0
+icon: icon.png

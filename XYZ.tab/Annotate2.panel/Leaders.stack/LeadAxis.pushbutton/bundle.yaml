@@ -1,0 +1,9 @@
+title:
+  ru: "Выноска\nпо оси"
+  en_us: "Axis\nLeader"
+tooltip:
+  ru: 'Одно нажатие. У выделенных марок с выноской выноска становится строго вертикальной или строго горизонтальной: марка выше/ниже точки привязки - вертикальная, левее/правее - горизонтальная. Точка привязки не уезжает, расстояние от неё до марки сохраняется, излом выноски снимается. Работает только по выделенным маркам: если ничего не выделено, команда ничего не делает.'
+  en_us: 'One click. Selected tags with leaders get a strictly vertical or strictly horizontal leader: the tag above/below the anchor point - vertical, left/right - horizontal. The anchor point stays where it is, the distance is kept, the elbow is removed. Works on selected tags only - with nothing selected the command does nothing.'
+author: db, MCode
+version: 1.0.0
+icon: icon.png

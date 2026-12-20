@@ -20,7 +20,7 @@ def _find_align():
     for root, dirs, files in os.walk(_TAB):
         if os.path.basename(root) == u'Align.pushbutton' and u'script.py' in files:
             return root
-    return os.path.join(_TAB, u'Annotate.panel', u'Align.pushbutton')
+    return os.path.join(_TAB, u'Annotate2.panel', u'Align.pushbutton')
 
 
 ALIGN_DIR = _find_align()

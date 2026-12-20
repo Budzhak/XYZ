@@ -1,0 +1,11 @@
+title:
+  ru: Оформить
+  en_us: Annotate
+layout:
+- Align
+- Marks
+- Layout
+- Columns
+- Leaders
+- LeaderForm
+- Numbers

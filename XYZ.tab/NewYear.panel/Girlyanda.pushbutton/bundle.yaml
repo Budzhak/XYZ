@@ -1,9 +1,0 @@
-title:
-  ru: "Гирлянда"
-  en_us: "Garland"
-tooltip:
-  ru: 'Новогоднее оформление вкладки XYZ: гирлянда, снежинки и Дед Мороз над лентой. Нажмите, чтобы включить или выключить — работает без перезапуска Revit.'
-  en_us: 'New Year decoration of the XYZ tab: garland, snowflakes and Santa over the ribbon. Click to toggle it - no Revit restart needed.'
-author: db
-version: 1.0.0
-icon: icon.png

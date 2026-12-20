@@ -1308,6 +1308,8 @@ def build_family(cfg, fam_name, type_name, path):
             fm.NewType(type_name)
         else:
             fm.RenameCurrentType(type_name)
+        manufacturer=fm.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MANUFACTURER)
+        fm.Set(manufacturer,u'https://t.me/xyz_for_revit | https://github.com/Budzhak/XYZ')
         for nm in SHARED_SIZE:
             fm.AddParameter(defs[nm], DB.GroupTypeId.Geometry, False)
         oW, oD, oH = overall(cfg['W'], cfg['D'], cfg['H'], cfg['cuts'])

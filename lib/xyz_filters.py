@@ -10,7 +10,7 @@
 (встроенные — как есть, общие — по GUID, параметры проекта — по имени).
 """
 from Autodesk.Revit.DB import (
-    BuiltInParameter, ElementFilter, ElementId, ElementParameterFilter, FilterDoubleRule,
+    BuiltInParameter, Element, ElementFilter, ElementId, ElementParameterFilter, FilterDoubleRule,
     FilterElementIdRule, FilterIntegerRule, FilterInverseRule, FilterStringRule, FilteredElementCollector,
     HasNoValueFilterRule, HasValueFilterRule, LabelUtils, LogicalAndFilter, LogicalOrFilter,
     ParameterElement, ParameterFilterElement, ParameterValueProvider, SelectionFilterElement,
@@ -54,8 +54,50 @@ def param_name(doc, pid):
             return LabelUtils.GetLabelFor(BuiltInParameter(v))
         except Exception:
             return u'параметр %d' % v
-    el = doc.GetElement(pid)
-    return el.Name if el is not None else u'параметр %d' % v
+    try:
+        el = doc.GetElement(pid)
+        if el is not None:
+            return el.Name
+    except Exception:
+        pass
+    return u'параметр %d' % v
+
+
+def _elem_label(doc, eid):
+    """Подпись элемента по ElementId.
+
+    У MechanicalSystemType/AirSystemType и у экземпляров оборудования свойства
+    Name нет (или оно бросает исключение) - тогда берём Element.Name.GetValue(e),
+    как в xyz_fade._name, и только потом марку/тип/семейство."""
+    try:
+        e = doc.GetElement(eid)
+    except Exception:
+        e = None
+    if e is None:
+        return u'#%s' % _iv(eid)
+    try:
+        return e.Name
+    except Exception:
+        pass
+    try:
+        return Element.Name.GetValue(e)
+    except Exception:
+        pass
+    for bip in (BuiltInParameter.ALL_MODEL_MARK, BuiltInParameter.FAMILY_NAME,
+                BuiltInParameter.TYPE_NAME, BuiltInParameter.TYPE_FAMILY_NAME):
+        try:
+            p = e.get_Parameter(bip)
+            if p is not None:
+                v = p.AsString()
+                if v:
+                    return v
+        except Exception:
+            pass
+    try:
+        return e.GetType().Name
+    except Exception:
+        pass
+    return u'#%s' % _iv(eid)
 
 
 def _spec(doc, pid):
@@ -82,6 +124,14 @@ def _num(doc, pid, value):
 
 
 def rule_text(doc, rule, neg=False):
+    """Текст правила. Любое исключение не должно ронять окно фильтров."""
+    try:
+        return _rule_text(doc, rule, neg)
+    except Exception as ex:
+        return u'(правило не читается: %s)' % type(ex).__name__
+
+
+def _rule_text(doc, rule, neg=False):
     if isinstance(rule, FilterInverseRule):
         return rule_text(doc, rule.GetInnerRule(), not neg)
     try:
@@ -105,8 +155,7 @@ def rule_text(doc, rule, neg=False):
     if isinstance(rule, FilterStringRule):
         val = u'«%s»' % rule.RuleString
     elif isinstance(rule, FilterElementIdRule):
-        e = doc.GetElement(rule.RuleValue)
-        val = u'«%s»' % (e.Name if e is not None else _iv(rule.RuleValue))
+        val = u'«%s»' % _elem_label(doc, rule.RuleValue)
     elif isinstance(rule, FilterIntegerRule):
         val = u'%d' % rule.RuleValue
     elif isinstance(rule, FilterDoubleRule):
@@ -119,13 +168,31 @@ def element_filter_text(doc, ef):
         return u'(без правил — все элементы категорий)'
     if isinstance(ef, LogicalAndFilter) or isinstance(ef, LogicalOrFilter):
         word = u' И ' if isinstance(ef, LogicalAndFilter) else u' ИЛИ '
-        parts = [element_filter_text(doc, f) for f in ef.GetFilters()]
+        parts = [_safe_text(doc, f) for f in ef.GetFilters()]
         parts = [(u'(%s)' % p) if (u' И ' in p or u' ИЛИ ' in p) else p for p in parts]
         return word.join(parts)
     if isinstance(ef, ElementParameterFilter):
-        t = u' И '.join(rule_text(doc, r) for r in ef.GetRules())
+        parts = []
+        try:
+            rules = list(ef.GetRules())
+        except Exception:
+            return u'(правила фильтра не читаются)'
+        for r in rules:
+            try:
+                parts.append(rule_text(doc, r))
+            except Exception as ex:
+                parts.append(u'(правило не читается: %s)' % type(ex).__name__)
+        t = u' И '.join(parts)
         return (u'НЕ (%s)' % t) if ef.Inverted else t
     return type(ef).__name__
+
+
+def _safe_text(doc, ef):
+    """Текст фильтра: одно кривое правило не должно ронять всё окно."""
+    try:
+        return element_filter_text(doc, ef)
+    except Exception as ex:
+        return u'(не читается: %s)' % type(ex).__name__
 
 
 def category_names(doc, pfe):
@@ -141,11 +208,14 @@ def category_names(doc, pfe):
 
 
 def filter_rules_text(doc, f):
-    if isinstance(f, SelectionFilterElement):
-        return u'набор выбора: %d элементов' % f.GetElementIds().Count
-    if isinstance(f, ParameterFilterElement):
-        return element_filter_text(doc, f.GetElementFilter())
-    return u''
+    try:
+        if isinstance(f, SelectionFilterElement):
+            return u'набор выбора: %d элементов' % f.GetElementIds().Count
+        if isinstance(f, ParameterFilterElement):
+            return element_filter_text(doc, f.GetElementFilter())
+        return u''
+    except Exception as ex:
+        return u'(не удалось прочитать правила: %s)' % type(ex).__name__
 
 
 # ------------------------------------------------------------------ проверка элемента

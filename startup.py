@@ -67,6 +67,27 @@ try:
 except Exception:
     _log('selfupdate: ' + traceback.format_exc())
 
+# ------------------------------------------------------------------
+# Ловец Shift (lib/xyz_shift.py): фоновый поток следит за клавишей Shift,
+# чтобы «Марка с выноской» (Shift+клик по кнопке ленты) не спрашивала длину
+# выноски. Модуль при Reload не выгружается - поток остаётся один.
+# ------------------------------------------------------------------
+try:
+    _lib = os.path.join(_here, 'lib')
+    if _lib not in sys.path:
+        sys.path.append(_lib)
+    # старый ловец - остановить, модуль перечитать (код мог измениться)
+    try:
+        import xyz_shift as _old_shift
+        _old_shift.stop_watcher()
+    except Exception:
+        pass
+    sys.modules.pop('xyz_shift', None)
+    import xyz_shift
+    _log('shift watcher: %s' % xyz_shift.start_watcher())
+except Exception:
+    _log('shift watcher: ' + traceback.format_exc())
+
 _OK = True
 try:
     import clr
@@ -358,7 +379,38 @@ except Exception:
 # target file»). Переназначаем её на свежую сборку — ту же, что у соседней кнопки стопки.
 # (db 18.10.2026: «Прямая выноска» → S4.stack)
 # ------------------------------------------------------------------
-_REPOINT = [((u'Оформить', u'Annotate'), u'Straight', u'NumClick', u'xyz_xyz_annotate_s4_straight')]
+_REPOINT = [((u'Оформить', u'Annotate2'), u'Straight', u'Spread', u'xyz_xyz_annotate2_leaderform_straight')]
+
+
+def _cls_in(assembly_name, suffix):
+    """Класс команды в свежей сборке pyRevit — по имени кнопки.
+
+    После переноса папок имя класса меняется (папка стопки входит в имя),
+    и кнопка ссылается на класс, которого больше нет, — «Can not find target file».
+    """
+    try:
+        for a in AppDomain.CurrentDomain.GetAssemblies():
+            if a.GetName().Name != assembly_name:
+                continue
+            for t in a.GetTypes():
+                if t.Name.lower().endswith(u'_' + suffix.lower()):
+                    return t.Name
+    except Exception:
+        pass
+    return None
+
+
+def _has_cls(assembly_name, class_name):
+    try:
+        for a in AppDomain.CurrentDomain.GetAssemblies():
+            if a.GetName().Name != assembly_name:
+                continue
+            for t in a.GetTypes():
+                if t.Name == class_name:
+                    return True
+    except Exception:
+        pass
+    return False
 
 
 def _repoint_buttons():
@@ -373,11 +425,26 @@ def _repoint_buttons():
                     b.AssemblyName = n.AssemblyName
                     b.ClassName = cls
                     _log('repoint %s -> %s' % (name, cls))
+            # любая кнопка панели, чей класс исчез из сборки, — ищем заново
+            for it in p.GetItems():
+                cn = getattr(it, 'ClassName', None)
+                an = getattr(it, 'AssemblyName', None)
+                if not cn or not an or _has_cls(an, cn):
+                    continue
+                real = _cls_in(an, it.Name)
+                if real:
+                    it.ClassName = real
+                    _log('repoint %s -> %s' % (it.Name, real))
     except Exception:
         _log('repoint: ' + traceback.format_exc())
 
 
 _repoint_buttons()
+
+
+# 19.12.2026: панель «Оформить» собрана заново — «По красоте» крупная, остальные 17
+# мелкими иконками в шести стопках по 3 (по смыслу). После переноса папок класс кнопки
+# в сборке меняется (папка стопки входит в имя) — перепривязываем кнопки к новым классам.
 
 
 # ------------------------------------------------------------------
@@ -391,3 +458,45 @@ try:
     _log('newyear: %s' % xyz_newyear.start())
 except Exception:
     _log('newyear: ' + traceback.format_exc())
+
+# ------------------------------------------------------------------
+# Панель «Оформить» (db, 19.12.2026).
+# Reload pyRevit не создаёт новые панели: обновляет тексты/иконки уже
+# созданных кнопок. Панель, снятую с ленты, вернуть можно только вручную —
+# через Revit API: lib/xyz_panel.py (UIApplication.CreateRibbonPanel).
+# Там же — перестановка панели «Изменить | XYZ» под новый состав кнопок.
+# ------------------------------------------------------------------
+try:
+    sys.modules.pop('xyz_panel', None)
+    import xyz_panel
+    _np = xyz_panel.ensure(__revit__)
+    _log('panel: %s' % _np)
+except Exception:
+    _log('panel: ' + traceback.format_exc())
+
+
+def _ensure_panel(*args):
+    try:
+        import xyz_panel
+        if xyz_panel.ensure(__revit__) != 0:
+            _done['panel'] = True
+    except Exception:
+        _log('panel tick: ' + traceback.format_exc())
+
+
+try:
+    _pt = AppDomain.CurrentDomain.GetData(KEY)
+    if _pt is not None:
+        _pt.Tick += _ensure_panel
+except Exception:
+    pass
+
+# панель «Изменить | XYZ» — переставить целиком, чтобы копии кнопок
+# получили свежие значки (ensure() переставляет только при нехватке кнопок)
+try:
+    sys.modules.pop('xyz_ctxpanel', None)
+    import xyz_ctxpanel
+    _nc = xyz_ctxpanel.install(__revit__)
+    _log('ctxpanel: кнопок %s' % _nc)
+except Exception:
+    _log('ctxpanel: ' + traceback.format_exc())

@@ -27,10 +27,15 @@ BUTTONS = (u'Analis', u'WhoFilter', u'TypeFilter', u'Align', u'MEPAlign', u'Cut3
 # кнопки только для 3D-вида (db 06.11.2026: «Подрезать 3D» на планах не нужна)
 VIEW3D_ONLY = (u'Cut3D',)
 VA_KEY = u'XYZ_ctx_viewactivated'
-# панель «Оформить» (17.10.2026): малые кнопки без подписи, стопками по 3
-COMPACT = ((u'Stack', u'Snap', u'Spread'), (u'Reset', u'Reverse', u'AlignV'),
-           (u'AlignH', u'Measure', u'Merge'), (u'NumClick', u'NumClock', u'Straight'))
-COMPACT_PANEL = (u'Оформить', u'Annotate')   # название панели (ru / en)
+# панель «Оформить» (19.12.2026): малые кнопки без подписи, стопками по 3 —
+# тот же состав, что и в панели «Оформить» на вкладке XYZ.
+COMPACT = ((u'Reset', u'Merge', u'Declutter'),        # марки
+           (u'AlignV', u'AlignH', u'Measure'),        # раскладка
+           (u'Stack', u'Reverse'),                   # колонка
+           (u'Axis', u'LeadLen', u'LeadAxis'),        # выноски
+           (u'Straight', u'Spread', u'Snap'),         # форма выноски
+           (u'NumClick', u'NumClock', u'Uchastki'))    # нумерация
+COMPACT_PANEL = (u'Оформить', u'Annotate2')   # название панели (ru / en)
 
 
 def _walk(items):
@@ -46,8 +51,25 @@ def _walk(items):
                 pass
 
 
+def _walk_stacked(items, in_stack=False):
+    """Кнопки панели с признаком «в стопке» (внутри RibbonRowPanel)."""
+    for it in items:
+        sub = getattr(it, 'Items', None)
+        stacked = in_stack or isinstance(it, aw.RibbonRowPanel)
+        yield it, stacked
+        if sub is not None:
+            try:
+                for x in _walk_stacked(sub, stacked):
+                    yield x
+            except Exception:
+                pass
+
+
 def compact(uiapp=None):
-    """Убрать подписи у кнопок панели «Оформить» на вкладке XYZ — только значки."""
+    """Убрать подписи у кнопок в стопках панели «Оформить» — только значки.
+
+    Крупная кнопка «По красоте» (в корне панели, не в стопке) подпись сохраняет.
+    """
     xyz_tab = _tab(title=XYZ_TAB)
     if xyz_tab is None:
         return 0
@@ -55,8 +77,8 @@ def compact(uiapp=None):
     for p in _live_panels(xyz_tab):
         if p.Source is None or p.Source.Title not in COMPACT_PANEL:
             continue
-        for it in _walk(p.Source.Items):
-            if isinstance(it, aw.RibbonButton) and it.ShowText:
+        for it, stacked in _walk_stacked(p.Source.Items):
+            if stacked and isinstance(it, aw.RibbonButton) and it.ShowText:
                 it.ShowText = False
                 n += 1
     return n
@@ -192,7 +214,9 @@ def ensure(uiapp):
         if p.Source is not None and p.Source.Id == PANEL_ID:
             # панель поставлена раньше, чем появились кнопки «Оформить», — переставить
             have = set(getattr(it, 'Id', None) for it in _walk(p.Source.Items))
-            if u'XYZ_ctx_' + COMPACT[0][0] not in have and _has_live(COMPACT[0][0]):
+            want = set(u'XYZ_ctx_' + b for b in BUTTONS)
+            want |= set(u'XYZ_ctx_' + b for g in COMPACT for b in g)
+            if not want.issubset(have):
                 return install(uiapp) > 0
             _sync(p.Source)
             return True
