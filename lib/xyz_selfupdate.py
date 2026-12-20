@@ -53,6 +53,7 @@ BACKUP = os.path.join(PYREVIT_DIR, 'zb_backup')
 CLOUD_DIR = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
 CLOUD_LOG = os.path.join(CLOUD_DIR, 'status.log')
 VERSION_FILE = os.path.join(PYREVIT_DIR, 'zb_version.txt')   # sha последнего обновления
+ZIP_STAMP_FILE = os.path.join(PYREVIT_DIR, 'zb_zip_stamp.txt')  # отпечаток архива (ETag)
 MIN_INTERVAL = 90           # не чаще раза в полторы минуты после успеха
 FAIL_INTERVAL = 20          # после неудачи — повтор не раньше, чем через 20 с
 TIMEOUT = 30                # секунд на одну операцию
@@ -433,6 +434,79 @@ def _zip_url(ext):
     return url + '/archive/refs/heads/main.zip'
 
 
+def _zip_stamp(url, timeout=TIMEOUT):
+    """Отпечаток архива на GitHub — чтобы понять, что он изменился, ничего не качая.
+
+    HEAD-запрос (ETag архива) — в отличие от API GitHub, лимитов на него нет:
+    у фирмы все инженеры за одним IP, запрос к API быстро упёрся бы в 60/час.
+    """
+    # 1) .NET — так работает внутри Revit (IronPython)
+    try:
+        import clr
+        try:
+            clr.AddReference('System')
+        except Exception:
+            pass
+        from System.Net import WebRequest
+        req = WebRequest.Create(url)
+        req.Method = 'HEAD'
+        req.Timeout = timeout * 1000
+        resp = req.GetResponse()
+        try:
+            etag = resp.Headers['ETag']
+            length = resp.ContentLength
+        finally:
+            resp.Close()
+        if etag:
+            return u'etag:%s' % etag
+        if length:
+            return u'len:%s' % length
+    except Exception:
+        pass
+    # 2) обычный HEAD через urllib
+    try:
+        try:
+            import urllib2
+            r = urllib2.Request(url)
+            r.get_method = 'HEAD'
+            resp = urllib2.urlopen(r, timeout=timeout)
+        except ImportError:
+            import urllib.request
+            r = urllib.request.Request(url, method='HEAD')
+            resp = urllib.request.urlopen(r, timeout=timeout)
+        try:
+            try:
+                etag = resp.headers.get('ETag') or resp.getheader('ETag', '')
+            except AttributeError:
+                etag = resp.getheader('ETag', '')
+        finally:
+            resp.close()
+        if etag:
+            return u'etag:%s' % etag
+    except Exception:
+        pass
+    # 3) крайний случай — запросить первый байт и узнать общий размер
+    try:
+        try:
+            import urllib2
+            r = urllib2.Request(url)
+            r.add_header('Range', 'bytes=0-0')
+            resp = urllib2.urlopen(r, timeout=timeout)
+            cr = resp.getheader('Content-Range', '')
+            resp.close()
+        except ImportError:
+            import urllib.request
+            r = urllib.request.Request(url, headers={'Range': 'bytes=0-0'})
+            resp = urllib.request.urlopen(r, timeout=timeout)
+            cr = resp.headers.get('Content-Range', '')
+            resp.close()
+        if cr:
+            return u'range:%s' % cr
+    except Exception:
+        pass
+    return ''
+
+
 def _remote_sha(ext, timeout=10):
     """SHA последнего коммита main в GitHub.
 
@@ -491,11 +565,16 @@ def _zip_update(ext):
     import tempfile
     import socket
     socket.setdefaulttimeout(TIMEOUT)
-    # дешёвый проверки: если код на GitHub не менялся — архив не качаем
+    url = _zip_url(ext)
+    # 1) самый дешёвый способ узнать, что код изменился: HEAD по ETag архива
+    #    (лимитов API GitHub не используем — у фирмы все за одним IP)
+    stamp = _zip_stamp(url)
+    if stamp and stamp == _read(ZIP_STAMP_FILE):
+        return False, 'уже актуально (архив не изменился)'
+    # 2) запасная проверка — последний коммит в GitHub
     sha = _remote_sha(ext)
     if sha and sha == _read(VERSION_FILE):
         return False, 'уже актуально (%s)' % sha[:7]
-    url = _zip_url(ext)
     tmp = tempfile.mkdtemp(prefix='xyz_up_')
     try:
         data = _fetch(url, TIMEOUT)
@@ -565,9 +644,13 @@ def _zip_update(ext):
         if changed or removed:
             if sha:
                 _write(VERSION_FILE, sha)
+            if stamp:
+                _write(ZIP_STAMP_FILE, stamp)
             return True, 'обновлено из ZIP: файлов %d, удалено лишних %d' % (changed, removed)
         if sha:
             _write(VERSION_FILE, sha)
+        if stamp:
+            _write(ZIP_STAMP_FILE, stamp)
         return False, 'уже актуально'
     except Exception:
         _log('zip update: ' + traceback.format_exc())
