@@ -1,23 +1,29 @@
 ﻿# -*- coding: utf-8 -*-
 <#
     Установка / обновление плагина XYZ (pyRevit) — одним запуском.
-    Работает без установленного git: скачивает свежий код с GitHub и кладёт
-    в %APPDATA%\pyRevit\Extensions\XYZ.extension.
+
+    Источник кода (выбирается сам):
+      1) ОБЛАЧНАЯ КОПИЯ на Yandex.Disk — общая папка на обоих ПК:
+         D:\Yandex.Disk\REVIT\Приложения и плагины\pyRevit\Расширения\XYZ.extension
+         Работает без сети и без прав на репозиторий. Это основной путь:
+         на ПК Глаголево расширение стоит не как git-клон, и облако —
+         единственный источник, который всегда под рукой;
+      2) GitHub (git-клон или ZIP-архив) — если облака нет.
 
     Что делает:
+      0) ДО любых изменений выгружает локальные отличия в облако
+         (папка _status\Локальные_правки\<ПК>_<дата>): код инженера,
+         которого нет в релизе (например, четырёхшаговое окно «Легенда
+         обозначений» на ПК Глаголево), не теряется при обновлении;
       1) резервная копия текущей папки расширения — в %APPDATA%\pyRevit\zb_backup
          (ВНЕ папки Extensions: иначе pyRevit грузит копию как второе
          расширение и рисует вторую панель «Оформить»);
-      2) если папка расширения — git-клон и git найден — обновляет клон
-         (fetch + reset на origin/main + чистка неотслеживаемого мусора);
-      3) если git-клон не найден, но git есть — делает клон заново
-         (чтобы дальше обновление шло быстро и без архива);
-      4) если git нет совсем — скачивает ZIP ветки main с GitHub и заменяет
-         папку целиком (лишние файлы не остаются);
-      5) убирает старые папки панелей (Annotate.panel, Quarantine.panel) —
+      2) ставит код (из облака / клоном / архивом) — папка заменяется целиком,
+         лишние файлы не остаются;
+      3) убирает старые папки панелей (Annotate.panel, Quarantine.panel) —
          из-за них pyRevit собирает вторую панель «Оформить»;
-      6) снимает «штампы» троттлинга, чтобы следующий Reload точно обновился;
-      7) пишет отчёт: zb_setup_report.txt (и копию — в общую облачную папку).
+      4) снимает «штампы» троттлинга, чтобы следующий Reload точно обновился;
+      5) пишет отчёт: zb_setup_report.txt (и копию — в общую облачную папку).
 
     Запуск: install_xyz.bat, или
       powershell -NoProfile -ExecutionPolicy Bypass -File install_xyz.ps1
@@ -25,6 +31,8 @@
     запускать из агента или из планировщика.
 
     После установки: в Revit нажать pyRevit -> Reload (перезапуск Revit не нужен).
+    Дальше свежие функции подтягиваются сами: плагин при каждом Reload
+    сверяется с облачной копией (см. lib\xyz_selfupdate.py).
 #>
 
 param(
@@ -34,6 +42,9 @@ param(
     [string]$BackupDir = (Join-Path $env:APPDATA 'pyRevit\zb_backup'),
     [string]$ReportPath = (Join-Path $env:APPDATA 'pyRevit\zb_setup_report.txt'),
     [string]$CloudPath = 'D:\Yandex.Disk\REVIT\Приложения и плагины\pyRevit\_status',
+    [string]$CloudExt  = 'D:\Yandex.Disk\REVIT\Приложения и плагины\pyRevit\Расширения\XYZ.extension',
+    [string]$Source    = 'auto',
+    [string]$DiffOut   = '',
     [switch]$NoCloud,
     [switch]$Pause
 )
@@ -64,6 +75,74 @@ function Find-Git {
                 Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
     foreach ($c in $cands) { if ($c -and (Test-Path $c)) { return $c } }
     return $null
+}
+
+# ---------------------------------------------------------------- список файлов
+function Get-RelFiles($dir) {
+    # относительные пути файлов папки; без .git, кэша и копий инженера
+    if (-not (Test-Path $dir)) { return @() }
+    $out = @()
+    $skip = '\\(\.git|__pycache__|zb_tmp|zb_backup)\\'
+    foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue) {
+        $rel = $f.FullName.Substring($dir.Length).TrimStart('\')
+        if ($rel -match $skip) { continue }
+        if ($rel -like '*.bak*') { continue }
+        $out += $rel
+    }
+    return $out
+}
+
+function Get-Md5($path) {
+    try { return (Get-FileHash -LiteralPath $path -Algorithm MD5 -ErrorAction Stop).Hash }
+    catch { return '' }
+}
+
+# ---------------------------------------------------------------- локальные отличия
+function Export-Diff($dir, $refDir, $outRoot) {
+    # Файлы, которых нет в эталоне или которые отличаются от него, — в облако.
+    # Это страховка от потери кода инженера (легенда, доработки кнопок).
+    if (-not (Test-Path $dir)) { return @() }
+    $stamp = (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss')
+    $pc = $env:COMPUTERNAME
+    $out = Join-Path $outRoot ($pc + '_' + $stamp)
+    $files = Get-RelFiles $dir
+    $diff = @()
+    if (Test-Path $refDir) {
+        foreach ($rel in $files) {
+            $src = Join-Path $refDir $rel
+            $dst = Join-Path $dir $rel
+            if (-not (Test-Path $src)) { $diff += $rel; continue }
+            if ((Get-Item -LiteralPath $dst).Length -ne (Get-Item -LiteralPath $src).Length) { $diff += $rel; continue }
+            if ((Get-Md5 $dst) -ne (Get-Md5 $src)) { $diff += $rel }
+        }
+    } else {
+        # эталона нет — сохраняем всё, что есть (разово)
+        $diff = $files
+    }
+    if (-not $diff -or $diff.Count -eq 0) { return @() }
+    try {
+        New-Item -ItemType Directory -Force -Path $out | Out-Null
+        foreach ($rel in $diff) {
+            $src = Join-Path $dir $rel
+            $dst = Join-Path $out $rel
+            $dd = Split-Path $dst -Parent
+            if (-not (Test-Path $dd)) { New-Item -ItemType Directory -Force -Path $dd | Out-Null }
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
+        $note = @(
+            ('Локальные правки плагина XYZ, снятые с ПК ' + $pc + ' ' + (Get-Date -Format 'dd.MM.yyyy HH:mm')),
+            ('Это файлы, которых нет в эталонной версии или которые отличаются от неё.'),
+            ('Снято автоматически при установке/обновлении плагина — чтобы код инженера не потерялся.'),
+            ('Файлов: ' + $diff.Count),
+            '',
+            ($diff -join "`r`n")
+        ) -join "`r`n"
+        Set-Content -LiteralPath (Join-Path $out 'README.txt') -Value $note -Encoding UTF8
+        Say ('локальные отличия сохранены в облако: ' + $diff.Count + ' файл(ов) -> ' + $out)
+    } catch {
+        Say ('локальные отличия сохранить не удалось: ' + $_.Exception.Message)
+    }
+    return $diff
 }
 
 # ---------------------------------------------------------------- layout вкладки
@@ -159,7 +238,27 @@ Say ('ПК: ' + $env:COMPUTERNAME + '   ' + (Get-Date -Format 'dd.MM.yyyy HH:mm:
 Say ('Папка расширения: ' + $ExtDir)
 
 $git = Find-Git
-if ($git) { Say ('git найден: ' + $git) } else { Say 'git не найден — будет скачан архив с GitHub' }
+if ($git) { Say ('git найден: ' + $git) } else { Say 'git не найден' }
+
+# источник кода
+$useCloud = $false
+if ($Source -eq 'cloud') { $useCloud = $true }
+elseif ($Source -eq 'github') { $useCloud = $false }
+else { $useCloud = (Test-Path $CloudExt) }
+if ($useCloud) {
+    Say ('источник кода: облачная копия ' + $CloudExt)
+} else {
+    Say ('источник кода: GitHub ' + $RepoUrl)
+}
+
+# 0) локальные отличия — в облако (ДО любых изменений)
+if (Test-Path $ExtDir) {
+    $diffRoot = $DiffOut
+    if (-not $diffRoot) { $diffRoot = Join-Path $CloudPath 'Локальные_правки' }
+    $refDir = $CloudExt
+    if (-not (Test-Path $refDir)) { $refDir = '' }
+    Export-Diff $ExtDir $refDir $diffRoot | Out-Null
+}
 
 # 1) резервная копия текущего состояния (до любых изменений)
 Backup-Ext $ExtDir | Out-Null
@@ -167,8 +266,31 @@ Backup-Ext $ExtDir | Out-Null
 $tmp = Join-Path $env:TEMP ('xyz_install_' + (Get-Date -Format 'HHmmss'))
 $mode = ''
 
-if ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
-    # 2) обновляем существующий клон
+if ($useCloud) {
+    # 2) ставим из облачной копии: папка заменяется целиком
+    if (Test-Path $ExtDir) {
+        $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
+        Move-Item -LiteralPath $ExtDir -Destination $old -Force
+        Say ('старая папка -> ' + $old)
+    }
+    $parent = Split-Path $ExtDir -Parent
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    Copy-Item -LiteralPath $CloudExt -Destination $ExtDir -Recurse -Force
+    Say 'плагин установлен из облачной копии'
+    $mode = 'установка из облачной копии (Yandex.Disk)'
+    # метка версии: чтобы первый Reload не перезаписывал всё заново
+    $marker = Join-Path $CloudPath 'cloud_version.txt'
+    if (Test-Path $marker) {
+        $stampFile = Join-Path (Join-Path $env:APPDATA 'pyRevit') 'zb_cloud_stamp.txt'
+        try {
+            Copy-Item -LiteralPath $marker -Destination $stampFile -Force
+            Say ('метка версии облака применена: ' + (Get-Content -LiteralPath $marker -Raw).Trim())
+        } catch { }
+    }
+}
+elseif ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
+    # 3) обновляем существующий клон
     Say 'Обновляю клон через git...'
     Push-Location $ExtDir
     try {
@@ -186,7 +308,7 @@ if ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
     } finally { Pop-Location }
 }
 elseif ($git) {
-    # 3) клона нет (папка поставлена архивом или вручную) — делаем клон заново
+    # 4) клона нет (папка поставлена архивом или вручную) — делаем клон заново
     Say 'Папка расширения не под git — делаю свежий клон с GitHub...'
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     & $git clone --branch main --quiet $RepoUrl (Join-Path $tmp 'clone') 2>&1 | Out-Null
@@ -208,7 +330,7 @@ elseif ($git) {
 }
 
 if (-not $mode) {
-    # 4) без git (или клон не удался) — архив с GitHub
+    # 5) без git (или клон не удался) — архив с GitHub
     Say 'Скачиваю свежий код с GitHub (zip)...'
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -239,17 +361,17 @@ if (-not $mode) {
     $mode = 'установка из архива (git не найден)'
 }
 
-# 5) старые папки панелей — убрать (иначе вторая панель «Оформить»)
+# 6) старые папки панелей — убрать (иначе вторая панель «Оформить»)
 $removed = Remove-StalePanels $ExtDir $BackupDir
 if ($removed.Count -gt 0) { Say ('убраны старые папки панелей: ' + ($removed -join ', ')) }
 
-# 6) снять штампы троттлинга — иначе следующий Reload будет пропущен
+# 7) снять штампы троттлинга — иначе следующий Reload будет пропущен
 foreach ($f in @('zb_update_stamp.txt', 'zb_update_stamp_ok.txt')) {
     $p = Join-Path (Join-Path $env:APPDATA 'pyRevit') $f
     if (Test-Path $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; Say ('снят троттлинг: ' + $f) }
 }
 
-# 7) проверка
+# 8) проверка
 Say '--- проверка ---'
 $layout = Get-Layout $ExtDir
 Say ('панели вкладки: ' + ($layout -join ', '))
@@ -269,11 +391,16 @@ if ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
         Say ('версия кода: ' + $head.Trim())
     } finally { Pop-Location }
 }
+$markerFile = Join-Path $CloudPath 'cloud_version.txt'
+if (Test-Path $markerFile) {
+    Say ('метка облачной копии: ' + (Get-Content -LiteralPath $markerFile -Raw).Trim())
+}
 
 if (Test-Path $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 
 Say ''
 Say ('Готово (' + $mode + '). В Revit: pyRevit -> Reload (перезапуск Revit не нужен).')
+Say ('Дальше свежие функции приходят сами при каждом Reload.')
 Say ('Отчёт: ' + $ReportPath)
 
 Save-Report
