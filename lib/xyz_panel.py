@@ -566,13 +566,16 @@ def _ask_reload():
         return False
 
 
-def ensure(uiapp):
+def ensure(uiapp, allow_reload=True):
     """Проверить панель «Оформить»: состав, значки, подсказки, место на ленте.
 
     Панель родная (создаёт её pyRevit из бандла), поэтому состав задаёт
     XYZ.tab/Annotate2.panel/bundle.yaml. Если состав не совпадает с
     ожидаемым — панель собрана из старой версии: сообщаем в лог и просим
     пересобрать сессию pyRevit (Reload), вручную состав не меняется.
+
+    allow_reload=False — не просить пересборку (вызов по таймеру, во время
+    работы инженера перезагружать сессию нельзя).
     """
     _selfcheck()
     u = _uiapp(uiapp)
@@ -586,7 +589,8 @@ def ensure(uiapp):
         if missing or extra:
             _log(u'панель «%s» устарела: нет кнопок %s, лишние %s'
                  % (TITLE, missing, extra))
-            _ask_reload()
+            if allow_reload:
+                _ask_reload()
             return -1
         return len(expected)
     # панели пока нет — pyRevit соберёт её сам (следующий тик всё поправит)
