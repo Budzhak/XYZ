@@ -534,21 +534,27 @@ def _live_panel(app):
 
 RELOAD_STAMP = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming',
                             'pyRevit', 'zb_panel_reload.txt')
-RELOAD_PAUSE = 600      # не дёргать перезагрузку чаще раза в 10 минут
 
 
 def _ask_reload():
     """Попросить pyRevit пересобрать сессию (состав панели «Оформить»).
 
     Плагин не может создать панель на вкладке pyRevit, поэтому состав
-    обновляет только сам pyRevit. Просим не чаще раза в 10 минут, чтобы не
-    было зацикливания, если пересборка не помогла.
+    обновляет только сам pyRevit. Просим один раз на каждую новую версию
+    кода (смотрим на метку последнего обновления) — иначе сессия
+    пересобиралась бы сама бесконечно.
     """
+    upd = 0.0
     try:
-        last = float(open(RELOAD_STAMP).read().strip())
+        import xyz_selfupdate
+        upd = float(open(xyz_selfupdate.STAMP_OK).read().strip() or 0)
+    except Exception:
+        upd = 0.0
+    try:
+        last = float(open(RELOAD_STAMP).read().strip() or 0)
     except Exception:
         last = 0.0
-    if last and (time.time() - last) < RELOAD_PAUSE:
+    if last and last >= upd:
         return False
     try:
         import io as _io
