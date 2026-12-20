@@ -1,105 +1,281 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 <#
-    Установка / обновление плагина XYZ (pyRevit) — одним двойным щелчком.
+    Установка / обновление плагина XYZ (pyRevit) — одним запуском.
     Работает без установленного git: скачивает свежий код с GitHub и кладёт
     в %APPDATA%\pyRevit\Extensions\XYZ.extension.
 
     Что делает:
-      1) если папка XYZ.extension есть и это git-клон — обновляет его
-         (fetch + reset на origin/main: забирает новые коммиты и убирает
-         возможные локальные правки, из-за которых pull не проходил);
-      2) если git-клон не найден или недоступен — скачивает ZIP ветки main
-         с GitHub и заменяет папку расширения;
-      3) если расширение не установлено — устанавливает его (то же самое, что
-         «Обновить расширение», но без pyRevit);
-      4) просит нажать Reload в pyRevit — перезапуск Revit не нужен.
+      1) резервная копия текущей папки расширения — в %APPDATA%\pyRevit\zb_backup
+         (ВНЕ папки Extensions: иначе pyRevit грузит копию как второе
+         расширение и рисует вторую панель «Оформить»);
+      2) если папка расширения — git-клон и git найден — обновляет клон
+         (fetch + reset на origin/main + чистка неотслеживаемого мусора);
+      3) если git-клон не найден, но git есть — делает клон заново
+         (чтобы дальше обновление шло быстро и без архива);
+      4) если git нет совсем — скачивает ZIP ветки main с GitHub и заменяет
+         папку целиком (лишние файлы не остаются);
+      5) убирает старые папки панелей (Annotate.panel, Quarantine.panel) —
+         из-за них pyRevit собирает вторую панель «Оформить»;
+      6) снимает «штампы» троттлинга, чтобы следующий Reload точно обновился;
+      7) пишет отчёт: zb_setup_report.txt (и копию — в общую облачную папку).
 
-    Запуск: install_xyz.bat (или PowerShell: powershell -ExecutionPolicy Bypass -File install_xyz.ps1)
+    Запуск: install_xyz.bat, или
+      powershell -NoProfile -ExecutionPolicy Bypass -File install_xyz.ps1
+    Скрипт НЕ ждёт нажатия Enter (если не задан ключ -Pause) — его можно
+    запускать из агента или из планировщика.
+
+    После установки: в Revit нажать pyRevit -> Reload (перезапуск Revit не нужен).
 #>
 
-$ErrorActionPreference = 'Stop'
+param(
+    [string]$ExtDir    = (Join-Path $env:APPDATA 'pyRevit\Extensions\XYZ.extension'),
+    [string]$RepoUrl   = 'https://github.com/Budzhak/XYZ.git',
+    [string]$ZipUrl    = 'https://github.com/Budzhak/XYZ/archive/refs/heads/main.zip',
+    [string]$BackupDir = (Join-Path $env:APPDATA 'pyRevit\zb_backup'),
+    [string]$ReportPath = (Join-Path $env:APPDATA 'pyRevit\zb_setup_report.txt'),
+    [string]$CloudPath = 'D:\Yandex.Disk\REVIT\Приложения и плагины\pyRevit\_status',
+    [switch]$NoCloud,
+    [switch]$Pause
+)
 
-$RepoUrl   = 'https://github.com/Budzhak/XYZ.git'
-$ZipUrl    = 'https://github.com/Budzhak/XYZ/archive/refs/heads/main.zip'
-$ExtDir    = Join-Path $env:APPDATA 'pyRevit\Extensions\XYZ.extension'
-$TmpRoot   = Join-Path $env:TEMP 'xyz_install'
-$ZipPath   = Join-Path $TmpRoot 'xyz_main.zip'
-$UnpackDir = Join-Path $TmpRoot 'unpacked'
+# 'Continue', а не 'Stop': git и Invoke-WebRequest пишут в stderr обычные
+# сообщения (Cloning into..., progress), а при 'Stop' PowerShell считает их
+# фатальной ошибкой и рвёт скрипт. Ошибки проверяем по кодам возврата.
+$ErrorActionPreference = 'Continue'
+$script:Report = New-Object System.Collections.Generic.List[string]
 
-function Say($t) { Write-Host $t -ForegroundColor Cyan }
+function Say($t) {
+    Write-Host $t -ForegroundColor Cyan
+    $script:Report.Add([string]$t)
+}
 
 # ---------------------------------------------------------------- git
 function Find-Git {
     $cmd = Get-Command git -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     $cands = @(
-        "$env:LOCALAPPDATA\Programs\Git\cmd\git.exe",
-        "$env:ProgramFiles\Git\cmd\git.exe",
-        "${env:ProgramFiles(x86)}\Git\cmd\git.exe",
-        "$env:LOCALAPPDATA\GitHubDesktop\app-3.6.11\resources\app\git\cmd\git.exe"
+        (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe'),
+        (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Git\cmd\git.exe')
     )
+    # GitHub Desktop кладёт git внутрь себя: версия папки меняется
+    # (app-3.6.11 -> app-3.7.x), поэтому ищем по шаблону
+    $cands += @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'GitHubDesktop\app-*\resources\app\git\cmd\git.exe') -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
     foreach ($c in $cands) { if ($c -and (Test-Path $c)) { return $c } }
     return $null
 }
 
-function Test-RevitRunning {
-    return [bool](Get-Process -Name Revit -ErrorAction SilentlyContinue)
+# ---------------------------------------------------------------- layout вкладки
+function Get-Layout($dir) {
+    $b = Join-Path $dir 'XYZ.tab\bundle.yaml'
+    if (-not (Test-Path $b)) { return @() }
+    $out = @()
+    $inLayout = $false
+    foreach ($ln in (Get-Content -LiteralPath $b -Encoding UTF8)) {
+        $st = $ln.Trim()
+        if (-not $inLayout) {
+            if ($st -like 'layout:*') { $inLayout = $true }
+            continue
+        }
+        if (-not $st -or $st.StartsWith('#')) { continue }
+        if ($st.StartsWith('- ')) {
+            $name = $st.Substring(2).Trim().Trim('"', "'")
+            if ($name) { $out += $name }
+            continue
+        }
+        break
+    }
+    return $out
 }
 
-Say '=== XYZ: установка / обновление ==='
-
-# ---------------------------------------------------------------- 1. git-клон
-$git = Find-Git
-$updated = $false
-
-if (Test-Path (Join-Path $ExtDir '.git')) {
-    if ($git) {
-        Say 'Обновляю существующий клон через git...'
-        Push-Location $ExtDir
+# ---------------------------------------------------------------- старые папки панелей
+function Remove-StalePanels($dir, $backup) {
+    $tab = Join-Path $dir 'XYZ.tab'
+    if (-not (Test-Path $tab)) { return @() }
+    $layout = Get-Layout $dir
+    if (-not $layout) { return @() }
+    $bases = @()
+    foreach ($n in $layout) { $bases += ($n -replace '\.panel$', '') }
+    $removed = @()
+    foreach ($p in (Get-ChildItem -LiteralPath $tab -Directory -Force)) {
+        $name = $p.Name
+        if (-not $name.EndsWith('.panel')) { continue }
+        if ($name.StartsWith('_')) { continue }        # отключённые — не трогаем
+        if ($bases -contains ($name -replace '\.panel$', '')) { continue }
+        $dst = Join-Path $backup ('XYZ.tab\' + $name)
         try {
-            & $git fetch origin main 2>&1 | Out-Null
-            & $git reset --hard origin/main 2>&1 | Out-Null
-            $head = (& $git rev-parse --short HEAD 2>&1) -join ''
-            Say "Готово, версия $head"
-            $updated = $true
-        } finally { Pop-Location }
+            $dd = Split-Path $dst -Parent
+            if (-not (Test-Path $dd)) { New-Item -ItemType Directory -Force -Path $dd | Out-Null }
+            Move-Item -LiteralPath $p.FullName -Destination $dst -Force
+            $removed += $name
+        } catch {
+            Say ("не смог убрать старую папку панели " + $name + ": " + $_.Exception.Message)
+        }
+    }
+    return $removed
+}
+
+# ---------------------------------------------------------------- резервная копия
+function Backup-Ext($dir) {
+    if (-not (Test-Path $dir)) { return $null }
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
+    $dst = Join-Path $BackupDir ('XYZ.extension_' + $stamp)
+    try {
+        if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
+        Copy-Item -LiteralPath $dir -Destination $dst -Recurse -Force -ErrorAction SilentlyContinue
+        Say ("резервная копия: " + $dst)
+        return $dst
+    } catch {
+        Say ("резервную копию сделать не удалось: " + $_.Exception.Message)
+        return $null
     }
 }
 
-# ---------------------------------------------------------------- 2. запасной путь: ZIP
-if (-not $updated) {
-    Say 'Скачиваю свежий код с GitHub (zip)...'
-    if (Test-Path $TmpRoot) { Remove-Item $TmpRoot -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $TmpRoot | Out-Null
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
-    Say 'Распаковываю...'
-    Expand-Archive -Path $ZipPath -DestinationPath $UnpackDir -Force
-    $src = Get-ChildItem -Path $UnpackDir -Directory | Select-Object -First 1
-    if (-not $src) { throw 'не удалось распаковать архив' }
+# ---------------------------------------------------------------- отчёт
+function Save-Report {
+    $text = ''
+    try {
+        $text = ($script:Report -join "`r`n") + "`r`n"
+        $dd = Split-Path $ReportPath -Parent
+        if (-not (Test-Path $dd)) { New-Item -ItemType Directory -Force -Path $dd | Out-Null }
+        Set-Content -LiteralPath $ReportPath -Value $text -Encoding UTF8
+    } catch { }
+    # копия — в общую облачную папку (если диск подключён): состояние ПК видно с другого
+    try {
+        if (-not $NoCloud -and $CloudPath -and (Test-Path 'D:\Yandex.Disk\REVIT')) {
+            $cloud = $CloudPath
+            if (-not (Test-Path $cloud)) { New-Item -ItemType Directory -Force -Path $cloud | Out-Null }
+            $pc = $env:COMPUTERNAME
+            $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+            Add-Content -LiteralPath (Join-Path $cloud 'setup_report.txt') -Value ("=== " + $stamp + " [" + $pc + "] ===`r`n" + $text) -Encoding UTF8
+        }
+    } catch { }
+}
 
-    if (Test-Path $ExtDir) {
-        $bak = "$ExtDir.bak_$(Get-Date -Format yyyyMMdd-HHmm)"
-        Say "Старая папка -> $bak"
-        Rename-Item -Path $ExtDir -NewName (Split-Path $bak -Leaf)
+# ---------------------------------------------------------------- основное
+Say ('=== XYZ: установка / обновление ===')
+Say ('ПК: ' + $env:COMPUTERNAME + '   ' + (Get-Date -Format 'dd.MM.yyyy HH:mm:ss'))
+Say ('Папка расширения: ' + $ExtDir)
+
+$git = Find-Git
+if ($git) { Say ('git найден: ' + $git) } else { Say 'git не найден — будет скачан архив с GitHub' }
+
+# 1) резервная копия текущего состояния (до любых изменений)
+Backup-Ext $ExtDir | Out-Null
+
+$tmp = Join-Path $env:TEMP ('xyz_install_' + (Get-Date -Format 'HHmmss'))
+$mode = ''
+
+if ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
+    # 2) обновляем существующий клон
+    Say 'Обновляю клон через git...'
+    Push-Location $ExtDir
+    try {
+        & $git fetch origin main 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Say 'fetch не прошёл — пробую заново клонировать' }
+        else {
+            & $git reset --hard origin/main 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { Say 'reset не прошёл' }
+            # неотслеживаемый мусор (старые папки панелей, кэш) — убрать
+            & $git clean -fd -e '__pycache__' -e 'zb_tmp' -e 'zb_backup' -e '*.bak' -e '*.bak_*' -e '*.local.bak' -- 'XYZ.tab' 'lib' 2>&1 | Out-Null
+            $head = (& $git rev-parse --short HEAD 2>&1) -join ''
+            Say ('клон обновлён, версия ' + $head.Trim())
+            $mode = 'git-обновление'
+        }
+    } finally { Pop-Location }
+}
+elseif ($git) {
+    # 3) клона нет (папка поставлена архивом или вручную) — делаем клон заново
+    Say 'Папка расширения не под git — делаю свежий клон с GitHub...'
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    & $git clone --branch main --quiet $RepoUrl (Join-Path $tmp 'clone') 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $tmp 'clone\extension.json'))) {
+        Say ('клонирование не удалось (код ' + $LASTEXITCODE + ') — пробую архив')
+    } else {
+        if (Test-Path $ExtDir) {
+            $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+            if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
+            Move-Item -LiteralPath $ExtDir -Destination $old -Force
+            Say ('старая папка -> ' + $old)
+        }
+        $parent = Split-Path $ExtDir -Parent
+        if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        Move-Item -LiteralPath (Join-Path $tmp 'clone') -Destination $ExtDir
+        Say 'клон установлен'
+        $mode = 'git-клон с нуля'
     }
-    Say 'Ставлю плагин...'
+}
+
+if (-not $mode) {
+    # 4) без git (или клон не удался) — архив с GitHub
+    Say 'Скачиваю свежий код с GitHub (zip)...'
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $zip = Join-Path $tmp 'xyz_main.zip'
+    $zipOk = $false
+    try {
+        Invoke-WebRequest -Uri $ZipUrl -OutFile $zip -UseBasicParsing -ErrorAction Stop
+        $zipOk = $true
+    } catch {
+        Say ('не скачался архив: ' + $_.Exception.Message)
+    }
+    if (-not $zipOk) { throw 'нет связи с GitHub — обновить плагин не удалось' }
+    Say 'Распаковываю...'
+    $unpack = Join-Path $tmp 'unpacked'
+    Expand-Archive -Path $zip -DestinationPath $unpack -Force
+    $src = Get-ChildItem -Path $unpack -Directory | Select-Object -First 1
+    if (-not $src) { throw 'не удалось распаковать архив' }
+    if (Test-Path $ExtDir) {
+        $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
+        Move-Item -LiteralPath $ExtDir -Destination $old -Force
+        Say ('старая папка -> ' + $old)
+    }
     $parent = Split-Path $ExtDir -Parent
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    Move-Item -Path $src.FullName -Destination $ExtDir
-    Say 'Готово'
+    Move-Item -LiteralPath $src.FullName -Destination $ExtDir
+    Say 'плагин установлен из архива'
+    $mode = 'установка из архива (git не найден)'
 }
 
-# ---------------------------------------------------------------- 3. что дальше
+# 5) старые папки панелей — убрать (иначе вторая панель «Оформить»)
+$removed = Remove-StalePanels $ExtDir $BackupDir
+if ($removed.Count -gt 0) { Say ('убраны старые папки панелей: ' + ($removed -join ', ')) }
+
+# 6) снять штампы троттлинга — иначе следующий Reload будет пропущен
+foreach ($f in @('zb_update_stamp.txt', 'zb_update_stamp_ok.txt')) {
+    $p = Join-Path (Join-Path $env:APPDATA 'pyRevit') $f
+    if (Test-Path $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; Say ('снят троттлинг: ' + $f) }
+}
+
+# 7) проверка
+Say '--- проверка ---'
+$layout = Get-Layout $ExtDir
+Say ('панели вкладки: ' + ($layout -join ', '))
+$panelDirs = @()
+if (Test-Path (Join-Path $ExtDir 'XYZ.tab')) {
+    $panelDirs = @(Get-ChildItem -LiteralPath (Join-Path $ExtDir 'XYZ.tab') -Directory -Force | Where-Object { $_.Name.EndsWith('.panel') } | ForEach-Object { $_.Name })
+}
+Say ('папки панелей на диске: ' + ($panelDirs -join ', '))
+foreach ($need in @('startup.py', 'lib\xyz_selfupdate.py', 'lib\xyz_panel.py', 'XYZ.tab\bundle.yaml')) {
+    $p = Join-Path $ExtDir $need
+    if (Test-Path $p) { Say ('есть: ' + $need) } else { Say ('НЕТ: ' + $need) }
+}
+if ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
+    Push-Location $ExtDir
+    try {
+        $head = (& $git rev-parse --short HEAD 2>&1) -join ''
+        Say ('версия кода: ' + $head.Trim())
+    } finally { Pop-Location }
+}
+
+if (Test-Path $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+
 Say ''
-Say 'Плагин XYZ установлен/обновлён.'
-if (Test-RevitRunning) {
-    Say 'Revit запущен — в Revit нажмите: pyRevit -> Reload (перезапуск Revit не нужен).'
-} else {
-    Say 'Запустите Revit — вкладка XYZ появится на ленте.'
-}
-Say 'Нет вкладки XYZ? Закройте Revit, удалите папку %APPDATA%\pyRevit\Extensions\XYZ.extension'
-Say 'и запустите этот файл ещё раз. Логи и диагностика гирлянды:'
-Say (Join-Path $env:APPDATA 'pyRevit\zb_newyear_status.txt')
+Say ('Готово (' + $mode + '). В Revit: pyRevit -> Reload (перезапуск Revit не нужен).')
+Say ('Отчёт: ' + $ReportPath)
 
-Read-Host 'Нажмите Enter, чтобы закрыть окно'
+Save-Report
+
+if ($Pause) { Read-Host 'Нажмите Enter, чтобы закрыть окно' }
