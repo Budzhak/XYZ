@@ -862,6 +862,7 @@ def update(ext_dir=None, force=False, hard=False):
         _stamp(bool(changed))
         _log('%s%s' % ('обновлено: ' if changed else 'без изменений: ', msg))
         _log('версия на диске: %s' % version(ext_dir))
+        _log('источник кода: %s' % _repo_url(ext_dir))
         return changed, msg
     except Exception:
         _log('update: ' + traceback.format_exc())
