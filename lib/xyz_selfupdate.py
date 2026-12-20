@@ -250,11 +250,63 @@ def _find_git():
     return None
 
 
+def _quote(arg):
+    """Аргумент команды для .NET Process: с пробелами — в кавычках."""
+    s = str(arg)
+    if (' ' in s) or ('\t' in s):
+        return '"' + s.replace('"', '\\"') + '"'
+    return s
+
+
+def _run_dotnet(cmd, cwd=None, timeout=TIMEOUT):
+    """Запуск команды через .NET Process. (код, вывод) или (None, None).
+
+    Через .NET, а не subprocess: в IronPython чтение из PIPE после
+    завершения процесса иногда отдаёт пустую строку — команда выглядит
+    «упавшей без ошибки» (так ломался git reset --hard: «reset не прошёл: »).
+    """
+    try:
+        import clr
+        try:
+            clr.AddReference('System')
+        except Exception:
+            pass
+        from System.Diagnostics import Process, ProcessStartInfo
+    except Exception:
+        return None, None
+    try:
+        psi = ProcessStartInfo()
+        psi.FileName = str(cmd[0])
+        psi.Arguments = ' '.join([_quote(a) for a in cmd[1:]])
+        psi.UseShellExecute = False
+        psi.RedirectStandardOutput = True
+        psi.RedirectStandardError = True
+        psi.CreateNoWindow = True
+        if cwd:
+            psi.WorkingDirectory = cwd
+        p = Process.Start(psi)
+        out = p.StandardOutput.ReadToEnd()
+        err = p.StandardError.ReadToEnd()
+        if not p.WaitForExit(timeout * 1000):
+            try:
+                p.Kill()
+            except Exception:
+                pass
+            return -1, 'таймаут %d с' % timeout
+        return int(p.ExitCode), (out or '') + (err or '')
+    except Exception as e:
+        return -1, str(e)
+
+
 def _run(cmd, cwd=None, timeout=TIMEOUT):
     """Запустить команду с ограничением по времени. (код, вывод)."""
+    code, out = _run_dotnet(cmd, cwd, timeout)
+    if code is not None:
+        return code, out
     import subprocess
     try:
-        p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT)
     except Exception as e:
         return -1, str(e)
     t0 = time.time()
@@ -307,7 +359,7 @@ def _git_update(ext, git, hard=False):
     code, out = _run([git, 'rev-parse', '--abbrev-ref', 'HEAD'], cwd=ext, timeout=10)
     branch = (out or '').strip().splitlines()[-1].strip() if out else ''
     if code != 0 or not branch or branch == 'HEAD':
-        return False, 'не git-клон'
+        return False, 'не git-клон (код %s): %s' % (code, (out or '').strip()[-200:] or 'вывод пуст')
     dirty = _dirty_files(ext, git)
     code, out = _run([git, 'fetch', 'origin', branch], cwd=ext)
     if code != 0:
@@ -319,7 +371,11 @@ def _git_update(ext, git, hard=False):
         backed = _backup(ext, dirty)
     code, out = _run([git, 'reset', '--hard', 'origin/%s' % branch], cwd=ext)
     if code != 0:
-        return False, 'reset не прошёл: %s' % (out or '').strip()[-200:]
+        # возможна гонка с другим git (index.lock) — пробуем ещё раз
+        time.sleep(1.5)
+        code, out = _run([git, 'reset', '--hard', 'origin/%s' % branch], cwd=ext)
+    if code != 0:
+        return False, 'reset не прошёл (код %s): %s' % (code, (out or '').strip()[-300:] or 'вывод пуст')
     # неотслеживаемый мусор в папках плагина (старые панели, кэш) — убрать;
     # копии инженера (*.bak, *.local.bak) не трогаем
     _run([git, 'clean', '-fd', '-e', '__pycache__', '-e', 'zb_tmp',
@@ -619,8 +675,17 @@ def update(ext_dir=None, force=False, hard=False):
         if not force and not hard and _throttled():
             return False, 'недавно обновляли'
         git = _find_git()
+        changed, msg = False, ''
         if git and os.path.isdir(os.path.join(ext_dir, '.git')):
             changed, msg = _git_update(ext_dir, git, hard=hard)
+            if (not changed) and (msg.startswith('reset не прошёл') or
+                                  msg.startswith('fetch не прошёл')):
+                # git не сработал — добираем код архивом с GitHub (полная
+                # замена папки: так обновление пройдёт в любом случае)
+                _log('git не сработал (%s) — беру архив с GitHub' % msg[:80])
+                zc, zm = _zip_update(ext_dir)
+                if zc:
+                    changed, msg = True, zm
         else:
             changed, msg = _zip_update(ext_dir)
         # осиротевшие папки панелей — убрать в любом случае
