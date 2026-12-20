@@ -34,6 +34,7 @@
 Адрес репозитория берётся из extension.json ('url'), чтобы не хардкодить.
 """
 import datetime
+# проверка штатного обновления через pyRevit (21.12.2026)
 import os
 import shutil
 import sys
