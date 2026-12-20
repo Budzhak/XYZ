@@ -469,6 +469,33 @@ def _repoint_buttons():
 _repoint_buttons()
 
 
+# ------------------------------------------------------------------
+# Починка живой ленты (db, 21.12.2026): Reload pyRevit переиспользует созданные
+# ранее элементы ленты — после переезда папок кнопок часть «Оформить» осталась
+# привязана к чужим скриптам, а устаревшие панели остались на ленте. Здесь после
+# каждой загрузки сессии привязка приводится к бандлу, а остатки прошлой сборки
+# убираются (lib/xyz_ribbonfix.py).
+# ------------------------------------------------------------------
+try:
+    sys.modules.pop('xyz_ribbonfix', None)
+    import xyz_ribbonfix
+    _fix_uiapp = __revit__
+    _fix_done = xyz_ribbonfix.repair(_fix_uiapp)
+
+    def _ensure_ribbonfix(*args):
+        try:
+            xyz_ribbonfix.repair(_fix_uiapp)
+        except Exception:
+            _log('ribbonfix: ' + traceback.format_exc())
+
+    _ft = AppDomain.CurrentDomain.GetData(KEY)
+    if _ft is not None:
+        _ft.Tick += _ensure_ribbonfix
+    _log('ribbonfix hooked: %s' % _fix_done)
+except Exception:
+    _log('ribbonfix: ' + traceback.format_exc())
+
+
 # 19.12.2026: панель «Оформить» собрана заново — «По красоте» крупная, остальные 17
 # мелкими иконками в шести стопках по 3 (по смыслу). После переноса папок класс кнопки
 # в сборке меняется (папка стопки входит в имя) — перепривязываем кнопки к новым классам.
