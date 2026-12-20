@@ -50,7 +50,7 @@ EXPECTED = {
     u'Snap': u'xyz_xyz_annotate2_leaderform_snap',
     u'Axis': u'xyz_xyz_annotate2_leaders_axis',
     u'LeadLen': u'xyz_xyz_annotate2_leaders_leadlen',
-    u'LeadAxis': u'xyz_xyz_annotate2_leaders_leadax',
+    u'LeadAxis': u'xyz_xyz_annotate2_leaders_leadaxis',
     u'Reset': u'xyz_xyz_annotate2_marks_reset',
     u'Merge': u'xyz_xyz_annotate2_marks_merge',
     u'Declutter': u'xyz_xyz_annotate2_marks_declutter',
@@ -82,14 +82,24 @@ def _append(path, text):
         pass
 
 
+def _stamp(loc):
+    """Время сборки (файла .dll) — чем свежее, тем новее сессия."""
+    try:
+        import os
+        return os.path.getmtime(loc)
+    except Exception:
+        return 0
+
+
 def _current_build(panels=None):
     """Путь и список классов сборки, на которую ссылаются живые кнопки.
 
     При Reload pyRevit компилирует новую сборку, а предыдущие остаются в папке
-    сессии — ориентируемся на ту, в которой больше всего нужных классов.
-    Берём именно её: если взять «живую» сборку кнопок, а она оказалась
-    старой, то все кнопки «Оформить» покажутся устаревшими, панель спрячется
-    — и вкладка станет пустой.
+    сессии — в памяти их десятки, и во всех один и тот же набор классов.
+    Поэтому выбираем не по числу классов, а по свежести: самая свежая .dll
+    и есть сборка текущей сессии. Иначе кнопки перепривязывались бы к старой
+    сборке (а в худшем случае панель «Оформить» считалась бы устаревшей,
+    пряталась — и вкладка становилась пустой).
     """
     try:
         from System import AppDomain
@@ -119,6 +129,7 @@ def _current_build(panels=None):
     best_path = None
     best_names = set()
     best_hits = -1
+    best_stamp = -1
     for a in AppDomain.CurrentDomain.GetAssemblies():
         try:
             if u'XYZ' not in a.GetName().Name:
@@ -137,10 +148,12 @@ def _current_build(panels=None):
             loc = a.Location
         except Exception:
             loc = None
-        if hits > best_hits:
+        stamp = _stamp(loc)
+        if hits > best_hits or (hits == best_hits and stamp > best_stamp):
             best_hits = hits
             best_names = names
             best_path = loc
+            best_stamp = stamp
     if best_hits < 0:
         # ни одной подходящей сборки нет — ориентируемся на «живую»
         if live is None:
@@ -279,6 +292,53 @@ def _panel_rows(p):
     except Exception:
         pass
     return title, pid, rows
+
+
+def _unhide_live(rev_panels, asm_names):
+    """Показать кнопки, привязанные к текущей сборке, но скрытые на ленте.
+
+    Панель может остаться в модели ленты со скрытыми кнопками — тогда вкладка
+    выглядит пустой, хотя API её видит. Показываем только те кнопки, чей класс
+    есть в текущей сборке: устаревшие (старая «Отстойник» и т. п.) останутся
+    скрытыми.
+    """
+    shown = 0
+    try:
+        import clr
+        clr.AddReference('AdWindows')
+        from Autodesk.Windows import ComponentManager
+        ribbon = ComponentManager.Ribbon
+        if ribbon is None:
+            return 0
+        live_names = set()
+        for p in rev_panels:
+            try:
+                for it in p.GetItems():
+                    cn = getattr(it, 'ClassName', None) or u''
+                    if cn and cn in asm_names:
+                        live_names.add(it.Name)
+            except Exception:
+                continue
+        if not live_names:
+            return 0
+        for tab in ribbon.Tabs:
+            if tab.Id != TAB_ID:
+                continue
+            for adw in tab.Panels:
+                try:
+                    for it in adw.Source.Items:
+                        nm = getattr(it, 'Name', None)
+                        if nm not in live_names:
+                            continue
+                        if not it.IsVisible:
+                            it.IsVisible = True
+                            shown += 1
+                            _log(u'unhide ' + nm)
+                except Exception:
+                    continue
+    except Exception:
+        _log(u'unhide: ' + traceback.format_exc())
+    return shown
 
 
 def dump(reason=u'', revit_panels=None):
@@ -436,7 +496,15 @@ def repair(uiapp):
             except Exception:
                 _log(u'repoint %s: ' % name + traceback.format_exc())
 
-    # 2) панели, целиком привязанные к прошлой сборке, — убрать с ленты
+    # 2) показать живые кнопки, если они скрыты (вкладка выглядит пустой)
+    try:
+        shown = _unhide_live(panels, asm_names)
+        if shown:
+            done.append(u'показаны живые кнопки: %d' % shown)
+    except Exception:
+        _log(u'unhide: ' + traceback.format_exc())
+
+    # 3) панели, целиком привязанные к прошлой сборке, — убрать с ленты
     for p in panels:
         try:
             items = list(p.GetItems())
@@ -469,7 +537,7 @@ def repair(uiapp):
         if _drop_panel(p):
             done.append(u'убрана панель из прошлой сборки')
 
-    # 3) вкладка должна быть живой: если панелей нет — пересобрать ленту
+    # 4) вкладка должна быть живой: если панелей нет — пересобрать ленту
     try:
         text, broken, visible = dump(u'repair', panels)
         if broken and visible == 0:
