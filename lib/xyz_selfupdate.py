@@ -745,6 +745,78 @@ def clean_obsolete_panels(ext, git=None):
     return removed
 
 
+# ------------------------------------------------------------------ pyRevit API
+def _pyrevit_repo(ext_dir):
+    """Репозиторий расширения глазами pyRevit (LibGit2Sharp — git.exe не нужен)."""
+    try:
+        from pyrevit.coreutils import git as pyrevit_git
+        return pyrevit_git.get_repo(ext_dir)
+    except Exception:
+        return None
+
+
+def _pyrevit_failed(msg):
+    """Сообщение означает, что штатный путь pyRevit не сработал."""
+    return (msg.startswith('pyRevit не обновил') or
+            msg.startswith('pyRevit не видит репозиторий') or
+            msg.startswith('pyRevit API недоступен'))
+
+
+def _pyrevit_update(ext_dir):
+    """Обновить расширение ШТАТНЫМ механизмом pyRevit.
+
+    pyRevit тянет расширения своей библиотекой (LibGit2Sharp) — git.exe на
+    машине инженера не нужен. Это ровно тот путь, что использует кнопка
+    «Обновить расширения» в менеджере расширений.
+
+    Локальные правки инженера: копия в zb_backup, после обновления —
+    возвращаются (служебные файлы не возвращаются, см. SELF_FILES).
+
+    Возвращает (обновилось, сообщение).
+    """
+    try:
+        from pyrevit.versionmgr import updater
+    except Exception:
+        return False, 'pyRevit API недоступен'
+    repo_info = _pyrevit_repo(ext_dir)
+    if repo_info is None:
+        return False, 'pyRevit не видит репозиторий'
+    before = repo_info.last_commit_hash
+    # libgit2 не трогает изменённые файлы: сначала убираем локальные правки
+    # (в бэкап), потом тянем обновление
+    git = _find_git()
+    dirty = _dirty_files(ext_dir, git) if git else []
+    backed = []
+    if dirty:
+        backed = _backup(ext_dir, dirty)
+        if git:
+            _run([git, 'reset', '--hard', 'HEAD'], cwd=ext_dir)
+        _log('pyrevit: локальные правки (%d) убраны перед обновлением, копия в %s'
+             % (len(dirty), _backup_dir()))
+    try:
+        updated = updater.update_repo(repo_info)
+    except Exception as ex:
+        if backed:
+            _restore(ext_dir, [r for r in backed if r not in SELF_FILES])
+        return False, 'pyRevit не обновил: %s' % ex
+    after = getattr(updated, 'last_commit_hash', before) if updated else before
+    if backed:
+        _restore(ext_dir, [r for r in backed if r not in SELF_FILES])
+        for rel in backed:
+            if rel not in SELF_FILES:
+                continue
+            try:
+                src = os.path.join(_backup_dir(), rel.replace('/', os.sep))
+                dst = os.path.join(ext_dir, rel.replace('/', os.sep)) + '.local.bak'
+                shutil.copyfile(src, dst)
+            except Exception:
+                pass
+    changed = bool(before and after and before != after)
+    if changed:
+        return True, 'pyRevit обновил %s -> %s' % (before[:7], after[:7])
+    return False, 'pyRevit: уже актуально (%s)' % (after[:7] or '?')
+
+
 # ------------------------------------------------------------------ главное
 def update(ext_dir=None, force=False, hard=False):
     """Обновить расширение. Возвращает (обновилось, сообщение)."""
@@ -759,17 +831,29 @@ def update(ext_dir=None, force=False, hard=False):
             return False, 'недавно обновляли'
         git = _find_git()
         changed, msg = False, ''
-        if git and os.path.isdir(os.path.join(ext_dir, '.git')):
-            changed, msg = _git_update(ext_dir, git, hard=hard)
-            if (not changed) and (msg.startswith('reset не прошёл') or
-                                  msg.startswith('fetch не прошёл')):
-                # git не сработал — добираем код архивом с GitHub (полная
-                # замена папки: так обновление пройдёт в любом случае)
-                _log('git не сработал (%s) — беру архив с GitHub' % msg[:80])
-                zc, zm = _zip_update(ext_dir)
-                if zc:
-                    changed, msg = True, zm
+        if os.path.isdir(os.path.join(ext_dir, '.git')):
+            if hard:
+                # кнопка «Обновить плагин» — полный сброс на свою ветку
+                if git:
+                    changed, msg = _git_update(ext_dir, git, hard=True)
+                else:
+                    changed, msg = _zip_update(ext_dir)
+            else:
+                # главный путь — штатный механизм pyRevit (LibGit2Sharp)
+                changed, msg = _pyrevit_update(ext_dir)
+                if (not changed) and _pyrevit_failed(msg):
+                    # штатный путь не сработал — добираем своим git.exe/архивом
+                    if git:
+                        c2, m2 = _git_update(ext_dir, git, hard=False)
+                    else:
+                        c2, m2 = _zip_update(ext_dir)
+                    if c2:
+                        changed, msg = True, m2
+                    else:
+                        msg = '%s; запасной путь: %s' % (msg, m2)
         else:
+            # папку ставили не через git (скопировали/распаковали) — обновляем
+            # архивом с GitHub
             changed, msg = _zip_update(ext_dir)
         # осиротевшие папки панелей — убрать в любом случае
         removed = clean_obsolete_panels(ext_dir, git)
@@ -777,6 +861,7 @@ def update(ext_dir=None, force=False, hard=False):
             msg = '%s; убраны старые панели: %s' % (msg, ', '.join(removed))
         _stamp(bool(changed))
         _log('%s%s' % ('обновлено: ' if changed else 'без изменений: ', msg))
+        _log('версия на диске: %s' % version(ext_dir))
         return changed, msg
     except Exception:
         _log('update: ' + traceback.format_exc())
@@ -789,6 +874,10 @@ def version(ext_dir=None):
     try:
         if ext_dir is None:
             ext_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # сначала штатный API pyRevit (работает без git.exe)
+        repo_info = _pyrevit_repo(ext_dir)
+        if repo_info is not None and repo_info.last_commit_hash:
+            return repo_info.last_commit_hash[:7]
         git = _find_git()
         if git and os.path.isdir(os.path.join(ext_dir, '.git')):
             code, out = _run([git, 'rev-parse', '--short', 'HEAD'], cwd=ext_dir, timeout=10)
