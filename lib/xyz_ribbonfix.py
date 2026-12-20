@@ -301,6 +301,10 @@ def _unhide_live(rev_panels, asm_names):
     выглядит пустой, хотя API её видит. Показываем только те кнопки, чей класс
     есть в текущей сборке: устаревшие (старая «Отстойник» и т. п.) останутся
     скрытыми.
+
+    Кнопки сопоставляются по объекту панели (adw.Source — это тот же
+    Revit-экземпляр панели), а не по имени: у кнопок на разных панелях имена
+    могут совпадать, и иначе старая панель получила бы чужие кнопки.
     """
     shown = 0
     try:
@@ -310,25 +314,33 @@ def _unhide_live(rev_panels, asm_names):
         ribbon = ComponentManager.Ribbon
         if ribbon is None:
             return 0
-        live_names = set()
+        # живая панель -> имена её живых кнопок
+        live_by_panel = {}
         for p in rev_panels:
+            names = set()
             try:
                 for it in p.GetItems():
                     cn = getattr(it, 'ClassName', None) or u''
                     if cn and cn in asm_names:
-                        live_names.add(it.Name)
+                        names.add(it.Name)
             except Exception:
                 continue
-        if not live_names:
+            if names:
+                live_by_panel[id(p)] = names
+        if not live_by_panel:
             return 0
         for tab in ribbon.Tabs:
             if tab.Id != TAB_ID:
                 continue
             for adw in tab.Panels:
                 try:
+                    src = adw.Source
+                    names = live_by_panel.get(id(src))
+                    if not names:
+                        continue
                     for it in adw.Source.Items:
                         nm = getattr(it, 'Name', None)
-                        if nm not in live_names:
+                        if nm not in names:
                             continue
                         if not it.IsVisible:
                             it.IsVisible = True
@@ -350,6 +362,7 @@ def dump(reason=u'', revit_panels=None):
     lines = []
     broken = False
     visible_panels = 0
+    minimized = False
     try:
         import clr
         clr.AddReference('AdWindows')
@@ -360,7 +373,8 @@ def dump(reason=u'', revit_panels=None):
             broken = True
         else:
             try:
-                lines.append(u'лента свёрнута: %s' % str(ribbon.Minimized))
+                minimized = bool(ribbon.Minimized)
+                lines.append(u'лента свёрнута: %s' % str(minimized))
             except Exception:
                 pass
             for tab in ribbon.Tabs:
@@ -384,7 +398,8 @@ def dump(reason=u'', revit_panels=None):
                     for (nm, cn, an, vis) in rows:
                         lines.append(u'     - %s | %s | %s | видима=%s' % (
                             nm, cn, an, vis))
-            if visible_panels == 0:
+            # свёрнутая лента — не поломка: вкладка может быть не видна, но она жива
+            if visible_panels == 0 and not minimized:
                 broken = True
     except Exception:
         lines.append(u'snapshot error: ' + traceback.format_exc())
@@ -410,7 +425,7 @@ def dump(reason=u'', revit_panels=None):
 
     body = u'\n'.join(lines) + u'\n'
     if body == _state['last']:
-        return body, broken, visible_panels
+        return body, broken, visible_panels, minimized
     _state['last'] = body
     text = u'=== %s | ПК %s | %s\n%s' % (
         time.strftime(u'%d.%m.%Y %H:%M:%S'),
@@ -418,7 +433,7 @@ def dump(reason=u'', revit_panels=None):
     _append(DIAG_PATH, text)
     if broken:
         _cloud_dump(text, reason)
-    return text, broken, visible_panels
+    return text, broken, visible_panels, minimized
 
 
 def _cloud_dump(text, reason):
@@ -539,8 +554,8 @@ def repair(uiapp):
 
     # 4) вкладка должна быть живой: если панелей нет — пересобрать ленту
     try:
-        text, broken, visible = dump(u'repair', panels)
-        if broken and visible == 0:
+        text, broken, visible, minimized = dump(u'repair', panels)
+        if broken and visible == 0 and not minimized:
             if _reload_once():
                 done.append(u'лента была пуста — перезагружена сессия pyRevit')
     except Exception:
