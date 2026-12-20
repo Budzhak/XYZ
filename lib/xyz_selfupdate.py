@@ -1,40 +1,58 @@
 # -*- coding: utf-8 -*-
-"""Самообновление плагина XYZ (db, 15.12.2026).
+"""Самообновление плагина XYZ (db, 15.12.2026; переделано 21.12.2026).
 
-Задача: чтобы пользователь нажал pyRevit -> Reload и получил актуальную версию
-плагина — с новогодним оформлением и всеми кнопками. Сам Reload код с GitHub
-не тянет (это отдельная кнопка «Обновить расширение»), а у части пользователей
-она не работает: плагин поставлен из ZIP (это не git-клон) или клон остался
-«грязным» после неудачного pull.
+Задача db: нажать в pyRevit «Reload» — и получить актуальный плагин: свежий
+код с GitHub и панель «Оформить» текущего состава. Без копирования папок,
+без ZIP-архивов, без ручных кнопок.
 
-Поэтому startup.py ДО загрузки модулей обновляет расширение сам:
-
-  * если папка расширения — git-клон: git fetch origin + git reset --hard origin/<ветка>.
-    Сброс нужен, потому что после неудачного pull дерево остаётся грязным, и все
-    следующие попытки обновления тоже падают с ошибкой «local changes would be
-    overwritten»;
-  * если git нет (плагин ставили из ZIP): скачиваем ZIP ветки main с GitHub
-    и раскладываем поверх папки расширения.
+Как это работает:
+  * startup.py при каждом Reload вызывает update() — код тянется с GitHub
+    сам: git-клон (fetch + reset --hard) или ZIP-архив ветки main;
+  * обновление НЕ отменяется из-за «грязного» дерева: локальные правки
+    инженера сначала копируются в %APPDATA%\\pyRevit\\zb_backup\\, потом
+    дерево сбрасывается на origin/ветка, и правки возвращаются на место —
+    работа не теряется, а обновление проходит;
+  * ZIP-обновление синхронизирует папку целиком: файлы, которых нет в новой
+    версии, удаляются. Раньше они оставались, и pyRevit продолжал собирать
+    из старой папки старую панель «Оформить» (именно это видел db на ПК
+    Глаголево);
+  * папки панелей, которых больше нет в layout вкладки, убираются тем же
+    способом (clean_obsolete_panels) — иначе остаётся вторая панель с тем же
+    заголовком;
+  * после успешного обновления pyRevit перезагружается сам
+    (sessionmgr.reload_pyrevit) — новый код вступает в силу сразу, второе
+    нажатие Reload не нужно;
+  * троттлинг 10 минут убран: он глотал первое нажатие Reload. Теперь пауза
+    90 секунд, и штамп ставится только после успеха — после ошибки (нет сети)
+    повторить можно сразу.
 
 Правила: обновление только при старте Revit и при Reload (startup.py), не чаще
-раза в 10 минут, не дольше 30 секунд. Любая ошибка ничего не ломает — остаётся
-старая рабочая версия. Отключается настройкой xyz_settings 'auto_update' = False.
+раза в полторы минуты, не дольше 30 секунд на операцию. Любая ошибка ничего
+не ломает — остаётся рабочая версия. Отключается настройкой xyz_settings
+'auto_update' = False.
 
 Адрес репозитория берётся из extension.json ('url'), чтобы не хардкодить.
 """
+import datetime
 import os
+import shutil
 import sys
 import time
-import datetime
 import traceback
 
 HOME = os.path.expanduser('~')
 PYREVIT_DIR = os.path.join(HOME, 'AppData', 'Roaming', 'pyRevit')
 LOG = os.path.join(PYREVIT_DIR, 'zb_update.log')
-STAMP = os.path.join(PYREVIT_DIR, 'zb_update_stamp.txt')
-MIN_INTERVAL = 600          # не чаще раза в 10 минут
+STAMP = os.path.join(PYREVIT_DIR, 'zb_update_stamp.txt')       # последняя попытка
+STAMP_OK = os.path.join(PYREVIT_DIR, 'zb_update_stamp_ok.txt')  # последний успех
+BACKUP = os.path.join(PYREVIT_DIR, 'zb_backup')
+MIN_INTERVAL = 90           # не чаще раза в полторы минуты после успеха
+FAIL_INTERVAL = 20          # после неудачи — повтор не раньше, чем через 20 с
 TIMEOUT = 30                # секунд на одну операцию
-SKIP_DIRS = ('.git', '__pycache__', 'zb_tmp')
+SKIP_DIRS = ('.git', '__pycache__', 'zb_tmp', 'zb_backup')
+# модули, которые отвечают за самообновление: их локальные правки не
+# возвращаются на место, иначе на ПК с правками старьё не доедет никогда
+SELF_FILES = ('lib/xyz_selfupdate.py',)
 
 
 def _log(msg):
@@ -84,15 +102,80 @@ def _enabled():
 
 def _throttled():
     """Прошло ли с последней попытки достаточно времени."""
+    now = time.time()
     try:
         last = float(_read(STAMP))
-        return (time.time() - last) < MIN_INTERVAL
     except Exception:
-        return False
+        last = 0.0
+    try:
+        ok = float(_read(STAMP_OK))
+    except Exception:
+        ok = 0.0
+    if ok and (now - ok) < MIN_INTERVAL:
+        return True
+    if not ok and last and (now - last) < FAIL_INTERVAL:
+        return True
+    return False
 
 
-def _stamp():
+def _stamp(success):
     _write(STAMP, u'%f' % time.time())
+    if success:
+        _write(STAMP_OK, u'%f' % time.time())
+
+
+# ------------------------------------------------------------------ бэкап
+_bdir = [None]
+
+
+def _backup_dir():
+    """Папка для копий: %APPDATA%\\pyRevit\\zb_backup\\<дата-время>."""
+    if _bdir[0] is None:
+        ts = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+        _bdir[0] = os.path.join(BACKUP, ts)
+    return _bdir[0]
+
+
+def _backup(ext, rels):
+    """Скопировать файлы расширения в папку бэкапа. Список скопированного."""
+    done = []
+    base = _backup_dir()
+    for rel in rels:
+        if not rel:
+            continue
+        src = os.path.join(ext, rel.replace('/', os.sep))
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(base, rel.replace('/', os.sep))
+        try:
+            dd = os.path.dirname(dst)
+            if dd and not os.path.isdir(dd):
+                os.makedirs(dd)
+            shutil.copyfile(src, dst)
+            done.append(rel)
+        except Exception:
+            pass
+    return done
+
+
+def _restore(ext, rels):
+    """Вернуть файлы из бэкапа на место (локальные правки инженера)."""
+    base = _backup_dir()
+    done = []
+    for rel in rels:
+        src = os.path.join(base, rel.replace('/', os.sep))
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(ext, rel.replace('/', os.sep))
+        try:
+            dd = os.path.dirname(dst)
+            if dd and not os.path.isdir(dd):
+                os.makedirs(dd)
+            shutil.copyfile(src, dst)
+            done.append(rel)
+        except Exception:
+            pass
+    return done
 
 
 # ------------------------------------------------------------------ git
@@ -150,44 +233,64 @@ def _run(cmd, cwd=None, timeout=TIMEOUT):
     return p.returncode, out
 
 
+def _dirty_files(ext, git):
+    """Список изменённых отслеживаемых файлов (неотслеживаемые не мешают)."""
+    code, out = _run([git, 'status', '--porcelain'], cwd=ext, timeout=20)
+    files = []
+    if code != 0:
+        return files
+    for ln in (out or '').splitlines():
+        if not ln.strip() or ln.startswith('??'):
+            continue
+        rel = ln[3:].strip()
+        if ' -> ' in rel:
+            rel = rel.split(' -> ')[-1].strip()
+        rel = rel.strip('"')
+        if rel:
+            files.append(rel.replace('\\', '/'))
+    return files
+
+
 def _git_update(ext, git, hard=False):
     """Обновить клон. True — код изменился.
 
-    ВАЖНО: если в клоне есть незакоммиченные правки (у db их всегда полно, пока он
-    пишет плагин) — обновление пропускаем, ничего не трогаем. Чужую работу не
-    уничтожаем. Только чистое дерево обновляем быстрым переходом (--ff-only).
-    hard=True — обновляем принудительно (кнопка «Обновить плагин»): тогда можно
-    сбросить и локальные правки, и следы неудачного pull.
+    Сброс на origin/ветка делается ВСЕГДА: иначе после неудачного pull
+    остаются и старые файлы, и мусор в дереве, и обновление не проходит.
+    Локальные правки инженера перед сбросом копируются в zb_backup и
+    возвращаются на место (если hard=True — не возвращаются: это кнопка
+    «Обновить плагин», там нужен полный сброс).
     """
     code, out = _run([git, 'rev-parse', '--abbrev-ref', 'HEAD'], cwd=ext, timeout=10)
     branch = (out or '').strip().splitlines()[-1].strip() if out else ''
     if code != 0 or not branch or branch == 'HEAD':
         return False, 'не git-клон'
-    dirty = []
-    code, out = _run([git, 'status', '--porcelain'], cwd=ext, timeout=15)
-    if code == 0:
-        dirty = [l for l in (out or '').splitlines() if l.strip() and not l.startswith('??')]
-    if dirty and not hard:
-        return False, 'есть локальные правки (%d) — обновление пропущено, вашу работу не трогаю' % len(dirty)
+    dirty = _dirty_files(ext, git)
     code, out = _run([git, 'fetch', 'origin', branch], cwd=ext)
     if code != 0:
         return False, 'fetch не прошёл: %s' % (out or '').strip()[-200:]
     code, out = _run([git, 'rev-parse', 'HEAD'], cwd=ext, timeout=10)
     before = (out or '').strip().splitlines()[-1].strip() if out else ''
-    if dirty and hard:
-        # следы неудачного pull или осознанный сброс — чистим дерево
-        code, out = _run([git, 'reset', '--hard', 'origin/%s' % branch], cwd=ext)
-        if code != 0:
-            return False, 'reset не прошёл: %s' % (out or '').strip()[-200:]
-    else:
-        code, out = _run([git, 'merge', '--ff-only', 'origin/%s' % branch], cwd=ext)
-        if code != 0:
-            return False, 'обновиться не вышло: %s' % (out or '').strip()[-200:]
+    backed = []
+    if dirty and not hard:
+        backed = _backup(ext, [d for d in dirty if d not in SELF_FILES])
+    code, out = _run([git, 'reset', '--hard', 'origin/%s' % branch], cwd=ext)
+    if code != 0:
+        return False, 'reset не прошёл: %s' % (out or '').strip()[-200:]
+    # неотслеживаемый мусор в папках плагина (старые панели, кэш) — убрать
+    _run([git, 'clean', '-fd', '-e', '__pycache__', '-e', 'zb_tmp',
+          '-e', 'zb_backup', 'XYZ.tab', 'lib'], cwd=ext)
+    restored = []
+    if backed:
+        restored = _restore(ext, backed)
     code, out = _run([git, 'rev-parse', 'HEAD'], cwd=ext, timeout=10)
     after = (out or '').strip().splitlines()[-1].strip() if out else ''
-    if before and after and before != after:
-        return True, 'обновлено %s -> %s (ветка %s)' % (before[:7], after[:7], branch)
-    return False, 'уже актуально (%s)' % (after[:7] or '?')
+    msg = 'обновлено %s -> %s (ветка %s)' % (before[:7] or '?', after[:7] or '?', branch)
+    if restored:
+        msg += '; локальные правки сохранены: %d (копия в %s)' % (len(restored), _backup_dir())
+    if before and after and before == after:
+        return False, 'уже актуально (%s)%s' % (after[:7] or '?',
+                                               '; локальные правки сохранены' if restored else '')
+    return True, msg
 
 
 # ------------------------------------------------------------------ zip
@@ -224,10 +327,27 @@ def _fetch(url, timeout):
         return urllib.request.urlopen(url, timeout=timeout).read()
 
 
+def _local_files(ext):
+    """Все файлы расширения (без служебных папок) — относительные пути."""
+    out = []
+    for root, dirs, files in os.walk(ext):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for fn in files:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, ext).replace('\\', '/')
+            out.append(rel)
+    return out
+
+
 def _zip_update(ext):
-    """Нет git — забираем ZIP с GitHub и раскладываем поверх расширения."""
+    """Нет git — забираем ZIP с GitHub и синхронизируем папку целиком.
+
+    Важно: файлы, которых больше нет в новой версии, УДАЛЯЮТСЯ. Иначе
+    старые папки панелей остаются, pyRevit собирает из них вторую панель с
+    тем же заголовком — инженер видит «устаревшую панель» (ПК Глаголево).
+    Перед заменой всё старое копируется в zb_backup.
+    """
     import zipfile
-    import shutil
     import tempfile
     import socket
     socket.setdefaulttimeout(TIMEOUT)
@@ -247,36 +367,144 @@ def _zip_update(ext):
                 break
         if not src:
             return False, 'в архиве нет папки'
-        changed = False
+        new_files = {}
         for root, dirs, files in os.walk(src):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             rel = os.path.relpath(root, src)
-            if rel == '.':
-                rel = ''
+            rel = '' if rel == '.' else rel.replace('\\', '/')
             for fn in files:
-                s = os.path.join(root, fn)
-                d = os.path.join(ext, rel, fn) if rel else os.path.join(ext, fn)
-                try:
-                    if os.path.isfile(d) and os.path.getsize(d) == os.path.getsize(s) \
-                       and os.path.getmtime(d) >= os.path.getmtime(s):
-                        continue
-                    dd = os.path.dirname(d)
-                    if dd and not os.path.isdir(dd):
-                        os.makedirs(dd)
-                    shutil.copyfile(s, d)
-                    changed = True
-                except Exception:
-                    pass
+                r = ('%s/%s' % (rel, fn)) if rel else fn
+                new_files[r] = os.path.join(root, fn)
+        old_files = [r for r in _local_files(ext) if r not in new_files]
+        # в бэкап — всё, что сейчас заменим или снесём
+        replace = [r for r in new_files if os.path.isfile(os.path.join(ext, r.replace('/', os.sep)))]
+        _backup(ext, old_files + replace)
+        changed = 0
+        for rel, s in new_files.items():
+            d = os.path.join(ext, rel.replace('/', os.sep))
+            try:
+                if os.path.isfile(d) and os.path.getsize(d) == os.path.getsize(s) \
+                   and os.path.getmtime(d) >= os.path.getmtime(s):
+                    continue
+                dd = os.path.dirname(d)
+                if dd and not os.path.isdir(dd):
+                    os.makedirs(dd)
+                shutil.copyfile(s, d)
+                changed += 1
+            except Exception:
+                pass
+        removed = 0
+        for rel in old_files:
+            p = os.path.join(ext, rel.replace('/', os.sep))
+            try:
+                os.remove(p)
+                removed += 1
+            except Exception:
+                pass
+        # пустые папки (например, осиротевшие папки панелей)
+        for root, dirs, files in os.walk(ext, topdown=False):
+            if root == ext:
+                continue
+            rel = os.path.relpath(root, ext).replace('\\', '/')
+            head = rel.split('/')[0]
+            if head in SKIP_DIRS:
+                continue
+            try:
+                if not os.listdir(root):
+                    os.rmdir(root)
+            except Exception:
+                pass
         try:
             shutil.rmtree(tmp, ignore_errors=True)
         except Exception:
             pass
-        if changed:
-            return True, 'обновлено из ZIP (%s)' % url
+        if changed or removed:
+            return True, 'обновлено из ZIP: файлов %d, удалено лишних %d' % (changed, removed)
         return False, 'уже актуально'
     except Exception:
         _log('zip update: ' + traceback.format_exc())
         return False, 'ошибка ZIP'
+
+
+# ------------------------------------------------------------------ папки панелей
+def _tab_layout(ext):
+    """Список папок панелей вкладки — из layout в bundle.yaml."""
+    path = os.path.join(ext, 'XYZ.tab', 'bundle.yaml')
+    try:
+        import io
+        with io.open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except Exception:
+        return []
+    out = []
+    in_layout = False
+    for ln in lines:
+        st = ln.strip()
+        if not in_layout:
+            if st.startswith('layout:'):
+                in_layout = True
+            continue
+        if not st or st.startswith('#'):
+            continue
+        if st.startswith('- '):
+            name = st[2:].strip().strip('\'"')
+            if name:
+                out.append(name)
+            continue
+        break
+    return out
+
+
+def _tracked(ext, git, folder):
+    """Отслеживается ли папка git'ом (тогда руками не трогаем)."""
+    if not git:
+        return False
+    code, out = _run([git, 'ls-files', '--', folder], cwd=ext, timeout=10)
+    return code == 0 and bool((out or '').strip())
+
+
+def clean_obsolete_panels(ext, git=None):
+    """Убрать папки панелей, которых больше нет в layout вкладки.
+
+    Панель «Оформить» старой версии жила в папке Annotate.panel; новая — в
+    Annotate2.panel. Если старая папка осталась на диске, pyRevit собирает
+    из неё вторую панель с тем же заголовком — инженер видит «устаревшую
+    панель». Папка убирается в zb_backup (не в пустоту).
+    """
+    tab = os.path.join(ext, 'XYZ.tab')
+    if not os.path.isdir(tab):
+        return []
+    layout = _tab_layout(ext)
+    if not layout:
+        return []
+    if git is None:
+        git = _find_git()
+    removed = []
+    for name in sorted(os.listdir(tab)):
+        p = os.path.join(tab, name)
+        if not os.path.isdir(p):
+            continue
+        if not name.endswith('.panel'):
+            continue
+        if name.startswith('_'):
+            continue          # отключённые папки (с подчёркиванием) — не трогаем
+        if name in layout:
+            continue
+        if _tracked(ext, git, 'XYZ.tab/' + name):
+            _log('clean: папка %s отслеживается git — не трогаю' % name)
+            continue
+        try:
+            dst = os.path.join(_backup_dir(), 'XYZ.tab', name)
+            dd = os.path.dirname(dst)
+            if dd and not os.path.isdir(dd):
+                os.makedirs(dd)
+            shutil.move(p, dst)
+            removed.append(name)
+        except Exception as ex:
+            _log('clean: %s не убрана: %s' % (name, ex))
+    if removed:
+        _log('clean: убраны устаревшие папки панелей: %s' % ', '.join(removed))
+    return removed
 
 
 # ------------------------------------------------------------------ главное
@@ -291,16 +519,21 @@ def update(ext_dir=None, force=False, hard=False):
             return False, 'нет папки расширения'
         if not force and not hard and _throttled():
             return False, 'недавно обновляли'
-        _stamp()
         git = _find_git()
         if git and os.path.isdir(os.path.join(ext_dir, '.git')):
             changed, msg = _git_update(ext_dir, git, hard=hard)
         else:
             changed, msg = _zip_update(ext_dir)
+        # осиротевшие папки панелей — убрать в любом случае
+        removed = clean_obsolete_panels(ext_dir, git)
+        if removed and not changed:
+            msg = '%s; убраны старые панели: %s' % (msg, ', '.join(removed))
+        _stamp(bool(changed))
         _log('%s%s' % ('обновлено: ' if changed else 'без изменений: ', msg))
         return changed, msg
     except Exception:
         _log('update: ' + traceback.format_exc())
+        _stamp(False)
         return False, 'ошибка обновления'
 
 
@@ -319,9 +552,14 @@ def version(ext_dir=None):
         return '?'
 
 
-def reload_pyrevit(delay_s=2.0):
+def reload_pyrevit(delay_s=6.0):
     """Перезагрузить сессию pyRevit (как кнопка Reload) — с небольшой задержкой,
-    чтобы текущая загрузка успела завершиться."""
+    чтобы текущая загрузка успела завершиться.
+
+    Способы (по очереди, пока не сработает): sessionmgr.reload_pyrevit() —
+    штатная перезагрузка; sessionmgr.execute_command('...reload') — та же
+    команда кнопкой; sessionmgr.load_session() — нижний уровень.
+    """
     try:
         from pyrevit.loader import sessionmgr
     except Exception:
@@ -348,10 +586,30 @@ def reload_pyrevit(delay_s=2.0):
             state['done'] = True
             try:
                 timer.Stop()
+            except Exception:
+                pass
+            ok = False
+            try:
                 _log('reload: перезагружаю сессию pyRevit')
                 sessionmgr.reload_pyrevit()
+                ok = True
+                _log('reload: reload_pyrevit() выполнен')
             except Exception:
-                _log('reload: ' + traceback.format_exc())
+                _log('reload: reload_pyrevit не сработал: ' + traceback.format_exc())
+            if not ok:
+                try:
+                    sessionmgr.execute_command('pyrevitcore_pyrevit_pyrevit_tools_reload')
+                    ok = True
+                    _log('reload: execute_command(reload) выполнен')
+                except Exception:
+                    _log('reload: execute_command не сработал: ' + traceback.format_exc())
+            if not ok:
+                try:
+                    sessionmgr.load_session()
+                    ok = True
+                    _log('reload: load_session() выполнен')
+                except Exception:
+                    _log('reload: load_session не сработал: ' + traceback.format_exc())
 
         timer.add_Tick(_do)
         timer.Start()

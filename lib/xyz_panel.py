@@ -1,10 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Панель «Оформить» на вкладке XYZ — сборка через Revit API.
+"""Панель «Оформить» на вкладке XYZ — проверка и обновление живой панели.
 
-Почему не через pyRevit: Reload pyRevit обновляет тексты/иконки уже созданных
-кнопок, но новые панели не создаёт. Панель, снятую с ленты (или созданную
-pyRevit при старте Revit), вернуть можно только вручную — через
-UIApplication.CreateRibbonPanel + PushButtonData.
+Почему не через API Revit: панель «Оформить» РОДНАЯ — её создаёт сам pyRevit
+из бандла XYZ.tab/Annotate2.panel. Создать свою панель на вкладке pyRevit
+нельзя: UIApplication.CreateRibbonPanel отвечает «Unexpected tab» (вкладку
+создал pyRevit, а не наша надстройка). Снятую с ленты панель Revit не
+забывает. Значит состав панели меняется только пересборкой сессии pyRevit
+(Reload), а плагин следит за тем, чтобы панель была актуальной.
+
+Что делает модуль:
+  * сверяет состав живой панели с ожидаемым (GROUPS = бандл);
+  * если состав старый — пишет в лог и просит pyRevit пересобрать сессию;
+  * обновляет значки и подсказки кнопок на живой панели (тексты берутся из
+    bundle.yaml — Reload сам их не обновляет);
+  * ставит панель на прежнее место — сразу после «Разнести».
 
 Состав (db, 19.12.2026): «По красоте» — крупная кнопка, остальные 17 — мелкие
 иконками в шести стопках по 3, сгруппированных по смыслу:
@@ -19,20 +28,13 @@ UIApplication.CreateRibbonPanel + PushButtonData.
 маленький 32px@192dpi, средний 48px@192dpi, большой 64px@192dpi — ровно как
 ставит сам pyRevit. Своими картинками палитру портить нельзя (db, 19.12).
 
-Исключение — кнопка «По красоте»: её icon.png 42x45 (не квадрат), родной
-загрузчик на таком файле падает («buffer < 3712»). Оригинальный значок берём
-с панели, собранной самим pyRevit (16x16 и 32x32 @96dpi) и сохраняем в
-lib/icons — он переживает перезапуск Revit.
-
-Имя «Оформить» в Revit уже занято снятой панелью (Revit её не забывает), поэ��у
-панель создаётся под временным именем NEW_NAME, а заголовок в ленте ставится
-«Оформить» через AdWindows.
-
     import xyz_panel
     xyz_panel.ensure(__revit__)     # из startup.py
 """
 import io
 import os
+import sys
+import time
 
 import clr
 clr.AddReference('AdWindows')
@@ -57,8 +59,9 @@ ANCHOR = u'Разнести'      # панель, после которой ст
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(os.path.dirname(HERE), 'XYZ.tab', 'Annotate2.panel')
 ICONS = os.path.join(HERE, 'icons')
-LOG = (u'C:\\Users\\User\\.minimax\\sessions\\mvs_611323b848fe427394b16a1185a9aed8'
-       u'\\workspace\\xyz_panel_log.txt')
+# лог — в общую папку pyRevit: путь ПК Береста на других ПК не писался
+LOG = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming', 'pyRevit',
+                   'xyz_panel.log')
 
 # имя кнопки, класс в сборке pyRevit, папка кнопки (значок + подписи)
 GROUPS = (
@@ -489,47 +492,103 @@ def _rename_native():
     return p
 
 
+def _expected_names():
+    """Имена кнопок панели «Оформить» — как в бандле (GROUPS)."""
+    names = []
+    for grp in GROUPS:
+        for b in grp:
+            names.append(b[0])
+    return names
+
+
+def _live_panel(app):
+    """Живая панель «Оформить» (Revit API) и имена её кнопок.
+
+    Панель родная: её создаёт сам pyRevit из бандла (XYZ.tab/Annotate2.panel).
+    Снятую с ленты панель Revit не забывает, а создать новую на вкладке
+    pyRevit нельзя («Unexpected tab») — поэтому состав панели меняется
+    только пересборкой сессии pyRevit (Reload).
+    """
+    u = _uiapp(app)
+    if u is None:
+        return None, []
+    try:
+        panels = u.GetRibbonPanels(TAB)
+    except Exception:
+        panels = []
+    for rp in panels:
+        try:
+            if rp.Name != TITLE:
+                continue
+            names = []
+            for it in rp.GetItems():
+                try:
+                    names.append(it.Name)
+                except Exception:
+                    pass
+            return rp, names
+        except Exception:
+            pass
+    return None, []
+
+
+RELOAD_STAMP = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming',
+                            'pyRevit', 'zb_panel_reload.txt')
+RELOAD_PAUSE = 600      # не дёргать перезагрузку чаще раза в 10 минут
+
+
+def _ask_reload():
+    """Попросить pyRevit пересобрать сессию (состав панели «Оформить»).
+
+    Плагин не может создать панель на вкладке pyRevit, поэтому состав
+    обновляет только сам pyRevit. Просим не чаще раза в 10 минут, чтобы не
+    было зацикливания, если пересборка не помогла.
+    """
+    try:
+        last = float(open(RELOAD_STAMP).read().strip())
+    except Exception:
+        last = 0.0
+    if last and (time.time() - last) < RELOAD_PAUSE:
+        return False
+    try:
+        import io as _io
+        with _io.open(RELOAD_STAMP, 'w', encoding='utf-8') as f:
+            f.write(u'%f' % time.time())
+    except Exception:
+        pass
+    try:
+        import xyz_selfupdate
+        xyz_selfupdate.reload_pyrevit(6.0)
+        _log(u'панель устарела — прошу пересобрать сессию pyRevit')
+        return True
+    except Exception as ex:
+        _log(u'пересборку сессии не попросил: %s' % ex)
+        return False
+
+
 def ensure(uiapp):
-    """Собрать панель «Оформить», если её нет. Возвращает число кнопок."""
+    """Проверить панель «Оформить»: состав, значки, подсказки, место на ленте.
+
+    Панель родная (создаёт её pyRevit из бандла), поэтому состав задаёт
+    XYZ.tab/Annotate2.panel/bundle.yaml. Если состав не совпадает с
+    ожидаемым — панель собрана из старой версии: сообщаем в лог и просим
+    пересобрать сессию pyRevit (Reload), вручную состав не меняется.
+    """
     _selfcheck()
-    live = _live_by_title(TITLE) or _live_by_title(NEW_NAME) or _rename_native()
+    u = _uiapp(uiapp)
+    live, names = _live_panel(uiapp)
+    expected = _expected_names()
     if live is not None:
-        _move_after(live)
-        refresh_icons(_uiapp(uiapp))
-        return -1
-    dll = _dll()
-    if not dll:
-        _log(u'нет сборки pyRevit с классами annotate2')
-        return 0
-    try:
-        panel = uiapp.CreateRibbonPanel(TAB, NEW_NAME)
-    except Exception as ex:
-        _log(u'CreateRibbonPanel: %s' % ex)
-        return 0
-    n = 0
-    try:
-        first = GROUPS[0][0]
-        panel.AddItem(_data(first[0], first[1], dll, first[2], True))
-        n += 1
-        for grp in GROUPS[1:]:
-            datas = [_data(b[0], b[1], dll, b[2], False) for b in grp]
-            if len(datas) == 3:
-                panel.AddStackedItems(datas[0], datas[1], datas[2])
-            elif len(datas) == 2:
-                panel.AddStackedItems(datas[0], datas[1])
-            n += len(datas)
-    except Exception as ex:
-        _log(u'items: %s' % ex)
-    # заголовок в ленте — «Оформить»
-    try:
-        adw = _live_by_title(NEW_NAME)
-        if adw is not None:
-            adw.Source.Title = TITLE
-            _log(u'заголовок: %r' % adw.Source.Title)
-            _move_after(adw)
-    except Exception as ex:
-        _log(u'переименование: %s' % ex)
-    _keep.append(panel)
-    _log(u'панель собрана: %d кнопок, dll=%s' % (n, dll))
-    refresh_icons(_uiapp(uiapp))
-    return n
+        missing = [n for n in expected if n not in names]
+        extra = [n for n in names if n not in expected]
+        _move_after(_live_by_title(TITLE) or _live_by_title(NEW_NAME))
+        refresh_icons(u)
+        if missing or extra:
+            _log(u'панель «%s» устарела: нет кнопок %s, лишние %s'
+                 % (TITLE, missing, extra))
+            _ask_reload()
+            return -1
+        return len(expected)
+    # панели пока нет — pyRevit соберёт её сам (следующий тик всё поправит)
+    _log(u'панель «%s» пока нет на ленте' % TITLE)
+    return 0
