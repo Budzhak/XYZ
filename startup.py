@@ -68,6 +68,7 @@ try:
     import xyz_selfupdate
     _changed, _msg = xyz_selfupdate.update(_here)
     _log('selfupdate: %s' % _msg)
+    _log('selfupdate: %s' % xyz_selfupdate.state())
     if _changed:
         # код на диске обновился — сбрасываем модули, чтобы в этой же сессии
         # подхватилась новая версия
@@ -499,7 +500,8 @@ else:
 def _ensure_panel(*args):
     try:
         import xyz_panel
-        if xyz_panel.ensure(__revit__) != 0:
+        # по таймеру пересборку сессии не просим — инженер работает
+        if xyz_panel.ensure(__revit__, allow_reload=False) != 0:
             _done['panel'] = True
     except Exception:
         _log('panel tick: ' + traceback.format_exc())

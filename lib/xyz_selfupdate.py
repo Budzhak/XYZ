@@ -50,9 +50,10 @@ MIN_INTERVAL = 90           # не чаще раза в полторы мину�
 FAIL_INTERVAL = 20          # после неудачи — повтор не раньше, чем через 20 с
 TIMEOUT = 30                # секунд на одну операцию
 SKIP_DIRS = ('.git', '__pycache__', 'zb_tmp', 'zb_backup')
-# модули, которые отвечают за самообновление: их локальные правки не
-# возвращаются на место, иначе на ПК с правками старьё не доедет никогда
-SELF_FILES = ('lib/xyz_selfupdate.py',)
+# файлы, отвечающие за самообновление и за состав панели: их локальные правки
+# не возвращаются на место (иначе на ПК с правками новая логика не доедет
+# никогда). Копия инженера остаётся рядом — <файл>.local.bak
+SELF_FILES = ('lib/xyz_selfupdate.py', 'startup.py', 'lib/xyz_panel.py')
 
 
 def _log(msg):
@@ -93,7 +94,11 @@ def _enabled():
         val = xyz_settings.get('auto_update')
         if val is None:
             return True
-        if isinstance(val, str):
+        try:
+            text_types = (str, unicode)      # IronPython 2.7: текст — unicode
+        except NameError:
+            text_types = (str,)
+        if isinstance(val, text_types):
             return val.strip().lower() not in ('off', 'false', 'no', '0', 'нет')
         return bool(val)
     except Exception:
@@ -272,16 +277,30 @@ def _git_update(ext, git, hard=False):
     before = (out or '').strip().splitlines()[-1].strip() if out else ''
     backed = []
     if dirty and not hard:
-        backed = _backup(ext, [d for d in dirty if d not in SELF_FILES])
+        backed = _backup(ext, dirty)
     code, out = _run([git, 'reset', '--hard', 'origin/%s' % branch], cwd=ext)
     if code != 0:
         return False, 'reset не прошёл: %s' % (out or '').strip()[-200:]
-    # неотслеживаемый мусор в папках плагина (старые панели, кэш) — убрать
+    # неотслеживаемый мусор в папках плагина (старые панели, кэш) — убрать;
+    # копии инженера (*.bak, *.local.bak) не трогаем
     _run([git, 'clean', '-fd', '-e', '__pycache__', '-e', 'zb_tmp',
-          '-e', 'zb_backup', 'XYZ.tab', 'lib'], cwd=ext)
+          '-e', 'zb_backup', '-e', '*.bak', '-e', '*.bak_*', '-e', '*.local.bak',
+          'XYZ.tab', 'lib'], cwd=ext)
     restored = []
     if backed:
-        restored = _restore(ext, backed)
+        restored = _restore(ext, [r for r in backed if r not in SELF_FILES])
+        # правка инженера в служебном файле на место не возвращается (иначе
+        # новая логика не вступит в силу) — сохраняем рядом
+        for rel in backed:
+            if rel not in SELF_FILES:
+                continue
+            try:
+                src = os.path.join(_backup_dir(), rel.replace('/', os.sep))
+                dst = os.path.join(ext, rel.replace('/', os.sep)) + '.local.bak'
+                shutil.copyfile(src, dst)
+                _log(u'правка инженера в %s сохранена как %s' % (rel, os.path.basename(dst)))
+            except Exception:
+                pass
     code, out = _run([git, 'rev-parse', 'HEAD'], cwd=ext, timeout=10)
     after = (out or '').strip().splitlines()[-1].strip() if out else ''
     msg = 'обновлено %s -> %s (ветка %s)' % (before[:7] or '?', after[:7] or '?', branch)
@@ -463,6 +482,13 @@ def _tracked(ext, git, folder):
     return code == 0 and bool((out or '').strip())
 
 
+def _base(name):
+    """Имя папки панели без расширения '.panel' (в layout оно не пишется)."""
+    if name and name.endswith('.panel'):
+        return name[:-6]
+    return name
+
+
 def clean_obsolete_panels(ext, git=None):
     """Убрать папки панелей, которых больше нет в layout вкладки.
 
@@ -474,7 +500,7 @@ def clean_obsolete_panels(ext, git=None):
     tab = os.path.join(ext, 'XYZ.tab')
     if not os.path.isdir(tab):
         return []
-    layout = _tab_layout(ext)
+    layout = [_base(n) for n in _tab_layout(ext)]
     if not layout:
         return []
     if git is None:
@@ -488,7 +514,7 @@ def clean_obsolete_panels(ext, git=None):
             continue
         if name.startswith('_'):
             continue          # отключённые папки (с подчёркиванием) — не трогаем
-        if name in layout:
+        if _base(name) in layout:
             continue
         if _tracked(ext, git, 'XYZ.tab/' + name):
             _log('clean: папка %s отслеживается git — не трогаю' % name)
@@ -550,6 +576,16 @@ def version(ext_dir=None):
         return 'без git'
     except Exception:
         return '?'
+
+
+def state():
+    """Состояние автообновления — для лога (на обоих ПК одинаково)."""
+    try:
+        import xyz_settings
+        val = xyz_settings.get('auto_update')
+    except Exception:
+        val = '?'
+    return u'auto_update=%s, пауза=%d с, версия=%s' % (val, MIN_INTERVAL, version())
 
 
 def reload_pyrevit(delay_s=6.0):
