@@ -8,6 +8,13 @@
 Как это работает:
   * startup.py при каждом Reload вызывает update() — код тянется с GitHub
     сам: git-клон (fetch + reset --hard) или ZIP-архив ветки main;
+  * если папка расширения НЕ под git (так стоит плагин на ПК Глаголево) —
+    код берётся из ОБЛАЧНОЙ копии на Yandex.Disk
+    (REVIT\\Приложения и плагины\\pyRevit\\Расширения\\XYZ.extension):
+    это общая папка на обоих ПК, она работает без сети и без прав на
+    приватный репозиторий. Архив GitHub — только запасной путь, и он
+    затирает локальный код инженера (четырёхшаговую легенду), поэтому
+    облако идёт первым;
   * обновление НЕ отменяется из-за «грязного» дерева: локальные правки
     инженера сначала копируются в %APPDATA%\\pyRevit\\zb_backup\\, потом
     дерево сбрасывается на origin/ветка, и правки возвращаются на место —
@@ -52,6 +59,14 @@ BACKUP = os.path.join(PYREVIT_DIR, 'zb_backup')
 # не затирала.
 CLOUD_DIR = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
 CLOUD_LOG = os.path.join(CLOUD_DIR, 'status.log')
+# Облачная эталонная копия расширения — общая папка на обоих ПК (Yandex.Disk).
+# Это источник свежего кода для ПК, где папка расширения стоит НЕ под git
+# (ПК Глаголево): «нажал Reload — и всё работает» — без сети, без git.exe
+# и без прав доступа к приватному репозиторию.
+CLOUD_EXT = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\Расширения\\XYZ.extension'
+CLOUD_MARKER = os.path.join(CLOUD_DIR, 'cloud_version.txt')   # метка версии облачной копии
+LOCAL_CLOUD_STAMP = os.path.join(PYREVIT_DIR, 'zb_cloud_stamp.txt')  # какая метка уже применена
+SOURCE_FILE = os.path.join(PYREVIT_DIR, 'zb_source.txt')      # принудительный источник (проверка)
 VERSION_FILE = os.path.join(PYREVIT_DIR, 'zb_version.txt')   # sha последнего обновления
 ZIP_STAMP_FILE = os.path.join(PYREVIT_DIR, 'zb_zip_stamp.txt')  # отпечаток архива (ETag)
 MIN_INTERVAL = 90           # не чаще раза в полторы минуты после успеха
@@ -606,8 +621,7 @@ def _zip_update(ext):
         for rel, s in new_files.items():
             d = os.path.join(ext, rel.replace('/', os.sep))
             try:
-                if os.path.isfile(d) and os.path.getsize(d) == os.path.getsize(s) \
-                   and os.path.getmtime(d) >= os.path.getmtime(s):
+                if os.path.isfile(d) and _same_file(d, s):
                     continue
                 dd = os.path.dirname(d)
                 if dd and not os.path.isdir(dd):
@@ -655,6 +669,104 @@ def _zip_update(ext):
     except Exception:
         _log('zip update: ' + traceback.format_exc())
         return False, 'ошибка ZIP'
+
+
+# ------------------------------------------------------------------ облако (Yandex.Disk)
+def _cloud_marker():
+    """Метка версии облачной копии расширения (её пишет sync_cloud.ps1)."""
+    return _read(CLOUD_MARKER)
+
+
+def _forced_source():
+    """Источник обновления, заданный файлом zb_source.txt (cloud/zip/git).
+
+    Нужен для проверки пути «из облака» на любом ПК, не трогая код.
+    """
+    v = _read(SOURCE_FILE).strip().lower()
+    return v if v in ('cloud', 'zip', 'git') else ''
+
+
+def _cloud_files(root):
+    """Файлы облачной копии: (относительный путь, полный путь).
+
+    Служебные папки и копии инженера (*.bak*) не трогаем — они не часть кода.
+    """
+    out = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d != '.git']
+        for fn in files:
+            if fn.endswith('.pyc'):
+                continue
+            if '.bak' in fn:
+                continue
+            p = os.path.join(base, fn)
+            rel = os.path.relpath(p, root).replace('\\', '/')
+            out.append((rel, p))
+    return out
+
+
+def _same_file(a, b):
+    """Одинаковое ли содержимое двух файлов.
+
+    Сравнения только по размеру НЕ хватает: правка того же размера
+    (например, одна строка в коде) не попадёт в обновление.
+    """
+    try:
+        if os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, 'rb') as fa:
+            with open(b, 'rb') as fb:
+                while True:
+                    ca = fa.read(65536)
+                    cb = fb.read(65536)
+                    if ca != cb:
+                        return False
+                    if not ca:
+                        return True
+    except Exception:
+        return False
+
+
+def _cloud_update(ext, marker=''):
+    """Скопировать свежий код из облачной копии в локальную папку.
+
+    Файлы, которых в облаке нет, НЕ удаляются: локальный код инженера
+    (например, четырёхшаговое окно «Легенда обозначений» на ПК Глаголево)
+    не должен пропасть при обновлении. Устаревшие папки панелей убирает
+    clean_obsolete_panels — иначе pyRevit соберёт вторую панель «Оформить».
+    """
+    if not os.path.isdir(CLOUD_EXT):
+        return False, 'облачной копии нет: %s' % CLOUD_EXT
+    files = _cloud_files(CLOUD_EXT)
+    if not files:
+        return False, 'облачная копия пуста: %s' % CLOUD_EXT
+    # что реально отличается — сначала в бэкап, потом копируем
+    replace = []
+    for rel, src in files:
+        dst = os.path.join(ext, rel.replace('/', os.sep))
+        if not os.path.isfile(dst) or not _same_file(dst, src):
+            replace.append(rel)
+    if replace:
+        _backup(ext, replace)
+    changed = 0
+    for rel, src in files:
+        dst = os.path.join(ext, rel.replace('/', os.sep))
+        try:
+            if os.path.isfile(dst) and _same_file(dst, src):
+                continue
+            dd = os.path.dirname(dst)
+            if dd and not os.path.isdir(dd):
+                os.makedirs(dd)
+            shutil.copyfile(src, dst)
+            changed += 1
+        except Exception as ex:
+            _log('cloud: не скопирован %s: %s' % (rel, ex))
+    mark = marker or _cloud_marker()
+    if mark:
+        _write(LOCAL_CLOUD_STAMP, mark)
+    if changed:
+        return True, 'обновлено из облака: файлов %d (метка %s)' % (changed, mark or '?')
+    return False, 'облако: файлы совпадают (метка %s)' % (mark or '?')
 
 
 # ------------------------------------------------------------------ папки панелей
@@ -818,8 +930,20 @@ def _pyrevit_update(ext_dir):
 
 
 # ------------------------------------------------------------------ главное
-def update(ext_dir=None, force=False, hard=False):
-    """Обновить расширение. Возвращает (обновилось, сообщение)."""
+def update(ext_dir=None, force=False, hard=False, source=None):
+    """Обновить расширение. Возвращает (обновилось, сообщение).
+
+    Источник кода выбирается по ситуации:
+      * папка расширения — git-клон (ПК Береста): штатный механизм pyRevit
+        (LibGit2Sharp, git.exe не нужен); запасные пути — свой git.exe,
+        затем облачная копия, затем архив GitHub;
+      * папка НЕ под git (ПК Глаголево): облачная копия на Yandex.Disk —
+        работает без сети и без прав на репозиторий; архив GitHub — только
+        если облака нет (он затирает локальный код инженера).
+
+    Источник можно задать принудительно: аргументом source='cloud'|'zip'|'git'
+    или файлом %APPDATA%\\pyRevit\\zb_source.txt — для проверки пути.
+    """
     try:
         if not hard and not _enabled():
             return False, 'отключено настройкой auto_update'
@@ -830,22 +954,34 @@ def update(ext_dir=None, force=False, hard=False):
         if not force and not hard and _throttled():
             return False, 'недавно обновляли'
         git = _find_git()
+        src = (source or _forced_source() or 'auto').strip().lower()
         changed, msg = False, ''
-        if os.path.isdir(os.path.join(ext_dir, '.git')):
+        if src == 'cloud':
+            changed, msg = _cloud_update(ext_dir)
+        elif src == 'zip':
+            changed, msg = _zip_update(ext_dir)
+        elif src == 'git' and git and os.path.isdir(os.path.join(ext_dir, '.git')):
+            changed, msg = _git_update(ext_dir, git, hard=hard)
+        elif os.path.isdir(os.path.join(ext_dir, '.git')):
             if hard:
                 # кнопка «Обновить плагин» — полный сброс на свою ветку
                 if git:
                     changed, msg = _git_update(ext_dir, git, hard=True)
                 else:
-                    changed, msg = _zip_update(ext_dir)
+                    changed, msg = _cloud_update(ext_dir)
             else:
                 # главный путь — штатный механизм pyRevit (LibGit2Sharp)
                 changed, msg = _pyrevit_update(ext_dir)
                 if (not changed) and _pyrevit_failed(msg):
-                    # штатный путь не сработал — добираем своим git.exe/архивом
+                    # штатный путь не сработал — добираем своим git.exe,
+                    # облачной копией, архивом GitHub
                     if git:
                         c2, m2 = _git_update(ext_dir, git, hard=False)
                     else:
+                        c2, m2 = (False, '')
+                    if not c2 and os.path.isdir(CLOUD_EXT):
+                        c2, m2 = _cloud_update(ext_dir)
+                    if not c2:
                         c2, m2 = _zip_update(ext_dir)
                     if c2:
                         changed, msg = True, m2
@@ -853,8 +989,12 @@ def update(ext_dir=None, force=False, hard=False):
                         msg = '%s; запасной путь: %s' % (msg, m2)
         else:
             # папку ставили не через git (скопировали/распаковали) — обновляем
-            # архивом с GitHub
-            changed, msg = _zip_update(ext_dir)
+            # из облачной копии: без сети и без прав на репозиторий
+            if os.path.isdir(CLOUD_EXT):
+                changed, msg = _cloud_update(ext_dir)
+            else:
+                changed, msg = _zip_update(ext_dir)
+                msg = 'облачной копии нет; ' + msg
         # осиротевшие папки панелей — убрать в любом случае
         removed = clean_obsolete_panels(ext_dir, git)
         if removed and not changed:
@@ -863,6 +1003,8 @@ def update(ext_dir=None, force=False, hard=False):
         _log('%s%s' % ('обновлено: ' if changed else 'без изменений: ', msg))
         _log('версия на диске: %s' % version(ext_dir))
         _log('источник кода: %s' % _repo_url(ext_dir))
+        _log('облако: метка %s, применена %s' % (_cloud_marker() or '?',
+                                                 _read(LOCAL_CLOUD_STAMP) or '?'))
         return changed, msg
     except Exception:
         _log('update: ' + traceback.format_exc())
