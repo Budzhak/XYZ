@@ -12,6 +12,10 @@ import sys
 import traceback
 
 LOG = os.path.join(os.environ.get('TEMP', ''), 'zb_tab_icon.log')
+# второй лог — в общую папку pyRevit: на других ПК (Глаголево) temp может
+# быть свой, а разбираться надо по одному файлу
+LOG2 = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming', 'pyRevit',
+                     'zb_startup.log')
 
 
 def _log(msg):
@@ -22,8 +26,15 @@ def _log(msg):
                 msg = msg.decode('utf-8')
             except Exception:
                 msg = repr(msg)
-        with io.open(LOG, 'a', encoding='utf-8') as f:
-            f.write(msg + u'\n')
+        for _p in (LOG, LOG2):
+            try:
+                dd = os.path.dirname(_p)
+                if dd and not os.path.isdir(dd):
+                    os.makedirs(dd)
+                with io.open(_p, 'a', encoding='utf-8') as f:
+                    f.write(msg + u'\n')
+            except Exception:
+                pass
     except Exception as ex:
         try:
             with open(LOG, 'a') as f:
@@ -40,13 +51,15 @@ except NameError:
 _log('dir: ' + repr(_here))
 
 # ------------------------------------------------------------------
-# Самообновление плагина (db, 15.12.2026).
+# Самообновление плагина (db, 15.12.2026; переделано 21.12.2026).
 # Reload в pyRevit сам код расширения с GitHub не тянет, поэтому пользователи
 # после «Обновить расширение» всё равно оставались на старой версии без
-# новогоднего оформления. Здесь обновляемся сами — до загрузки модулей,
-# чтобы один Reload дал актуальный плагин (код и состав кнопок).
+# новогоднего оформления и со старой панелью «Оформить». Здесь обновляемся
+# сами: код с GitHub, старые папки панелей — в бэкап и прочь, затем сессия
+# pyRevit пересобирается сама (без второго нажатия Reload).
 # Настройка xyz_settings 'auto_update' = False — отключить.
 # ------------------------------------------------------------------
+_UPDATED = False
 try:
     _lib = os.path.join(_here, 'lib')
     if _lib not in sys.path:
@@ -61,9 +74,11 @@ try:
         for _m in ('xyz_settings', 'xyz_newyear', 'xyz_forms', 'xyz_ctxpanel',
                    'xyz_elev_marks', 'xyz_airbal', 'xyz_legend'):
             sys.modules.pop(_m, None)
-        # и перезагружаем сессию pyRevit — тогда новые кнопки тоже появятся
-        # сразу, без второго нажатия Reload (задержка — чтобы лента успела собраться)
+        # и перезагружаем сессию pyRevit — тогда новый код и новая панель
+        # вступят в силу сразу, без второго нажатия Reload (задержка — чтобы
+        # лента успела собраться)
         xyz_selfupdate.reload_pyrevit(8.0)
+        _UPDATED = True
 except Exception:
     _log('selfupdate: ' + traceback.format_exc())
 
@@ -461,18 +476,24 @@ except Exception:
 
 # ------------------------------------------------------------------
 # Панель «Оформить» (db, 19.12.2026).
-# Reload pyRevit не создаёт новые панели: обновляет тексты/иконки уже
-# созданных кнопок. Панель, снятую с ленты, вернуть можно только вручную —
-# через Revit API: lib/xyz_panel.py (UIApplication.CreateRibbonPanel).
-# Там же — перестановка панели «Изменить | XYZ» под новый состав кнопок.
+# Панель родная: её создаёт pyRevit из бандла XYZ.tab/Annotate2.panel.
+# Reload обновляет тексты/иконки уже созданных кнопок, но состав панели
+# меняется только пересборкой сессии pyRevit. Плагин сверяет состав с
+# бандлом и, если панель старая, просит pyRevit пересобраться
+# (lib/xyz_panel.py). Здесь же — значки, подсказки и место панели на ленте.
+# Если код только что обновился — не трогаем: через 8 с сессия
+# пересоберётся и панель встанет свежей.
 # ------------------------------------------------------------------
-try:
-    sys.modules.pop('xyz_panel', None)
-    import xyz_panel
-    _np = xyz_panel.ensure(__revit__)
-    _log('panel: %s' % _np)
-except Exception:
-    _log('panel: ' + traceback.format_exc())
+if _UPDATED:
+    _log('panel: пропуск — код обновлён, ждём пересборки сессии')
+else:
+    try:
+        sys.modules.pop('xyz_panel', None)
+        import xyz_panel
+        _np = xyz_panel.ensure(__revit__)
+        _log('panel: %s' % _np)
+    except Exception:
+        _log('panel: ' + traceback.format_exc())
 
 
 def _ensure_panel(*args):
