@@ -251,10 +251,34 @@ $useCloud = $false
 if ($Source -eq 'cloud') { $useCloud = $true }
 elseif ($Source -eq 'github') { $useCloud = $false }
 else { $useCloud = (Test-Path $CloudExt) }
+if ($useCloud -and -not (Test-Path $CloudExt)) {
+    # облака нет: молча уходить на архив GitHub нельзя — он затирает
+    # локальный код инженера. Останавливаемся с понятным сообщением.
+    if ($Source -eq 'cloud') {
+        throw ('облачная копия не найдена: ' + $CloudExt + ' — обновление из облака невозможно. Проверь, что Yandex.Disk подключён и папка расширения на месте.')
+    }
+    $useCloud = $false
+    Say 'облачной копии нет — источник GitHub'
+}
 if ($useCloud) {
     Say ('источник кода: облачная копия ' + $CloudExt)
 } else {
     Say ('источник кода: GitHub ' + $RepoUrl)
+}
+
+# в папке расширений не должно быть ВТОРОЙ копии нашего плагина:
+# pyRevit покажет две вкладки XYZ и две панели «Оформить»
+$extRoot = Split-Path $ExtDir -Parent
+if (Test-Path $extRoot) {
+    $dupes = @()
+    foreach ($d in (Get-ChildItem -LiteralPath $extRoot -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($d.FullName -eq $ExtDir) { continue }
+        if (-not $d.Name.EndsWith('.extension')) { continue }
+        if (Test-Path (Join-Path $d.FullName 'lib\xyz_selfupdate.py')) { $dupes += $d.Name }
+    }
+    if ($dupes.Count -gt 0) {
+        Say ('ВНИМАНИЕ: в папке расширений есть ещё одна копия XYZ (' + ($dupes -join ', ') + ') — будут две вкладки. Уберите лишнюю папку.')
+    }
 }
 
 # 0) локальные отличия — в облако (ДО любых изменений)
@@ -283,6 +307,23 @@ if ($useCloud) {
     $parent = Split-Path $ExtDir -Parent
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
     Copy-Item -LiteralPath $CloudExt -Destination $ExtDir -Recurse -Force
+    # проверка: папка должна быть живой, иначе — вернуть бэкап
+    $alive = $false
+    foreach ($need in @('startup.py', 'lib\xyz_selfupdate.py', 'XYZ.tab\bundle.yaml')) {
+        if (Test-Path (Join-Path $ExtDir $need)) { $alive = $true }
+    }
+    if (-not $alive) {
+        Say 'копирование из облака не удалось — возвращаю бэкап'
+        try {
+            $old = Join-Path $BackupDir ('XYZ.extension_broken_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+            Move-Item -LiteralPath $ExtDir -Destination $old -Force
+            if (Test-Path $BackupDir) {
+                $back = @(Get-ChildItem -LiteralPath $BackupDir -Directory -Filter 'XYZ.extension_*' | Sort-Object Name -Descending | Select-Object -First 1)
+                if ($back.Count -gt 0) { Move-Item -LiteralPath $back[0].FullName -Destination $ExtDir -Force; Say 'старая версия возвращена' }
+            }
+        } catch { }
+        throw 'установка из облачной копии не удалась'
+    }
     Say 'плагин установлен из облачной копии'
     $mode = 'установка из облачной копии (Yandex.Disk)'
     # метка версии: чтобы первый Reload не перезаписывал всё заново
