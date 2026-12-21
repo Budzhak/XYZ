@@ -23,7 +23,7 @@ PANEL_ID = u'XYZ_ctx'
 TAB_ID = u'Modify'
 XYZ_TAB = u'XYZ'
 # какие кнопки (окончание Id «...%<папка кнопки>»), по порядку
-BUTTONS = (u'Analis', u'WhoFilter', u'TypeFilter', u'Align', u'MEPAlign', u'Cut3D')
+BUTTONS = (u'Analis', u'WhoFilter', u'TypeFilter', u'MEPAlign', u'Align', u'Cut3D')
 # кнопки только для 3D-вида (db 06.11.2026: «Подрезать 3D» на планах не нужна)
 VIEW3D_ONLY = (u'Cut3D',)
 VA_KEY = u'XYZ_ctx_viewactivated'
@@ -31,11 +31,11 @@ VA_KEY = u'XYZ_ctx_viewactivated'
 # тот же состав, что и в панели «Оформить» на вкладке XYZ.
 COMPACT = ((u'Reset', u'Merge', u'Declutter'),        # марки
            (u'AlignV', u'AlignH', u'Measure'),        # раскладка
-           (u'Stack', u'Reverse'),                   # колонка
-           (u'Axis', u'LeadLen', u'LeadAxis'),        # выноски
-           (u'Straight', u'Spread', u'Snap'),         # форма выноски
+           (u'Stack', u'Reverse', u'LeadAxis'),      # колонка
+           (u'Axis', u'LeadLen', u'Snap'),        # выноски
+           (u'Straight', u'Spread', u'Untagged'),         # форма выноски
            (u'NumClick', u'NumClock', u'Uchastki'))    # нумерация
-COMPACT_PANEL = (u'Оформить', u'Annotate2')   # название панели (ru / en)
+COMPACT_PANEL = (u'Оформить', u'Annotate', u'Annotate2')   # название панели (ru / en)
 
 
 def _walk(items):
@@ -65,6 +65,30 @@ def _walk_stacked(items, in_stack=False):
                 pass
 
 
+def _pack_runs(items):
+    """При Reload pyRevit добавляет одиночную новую кнопку вне старых стопок."""
+    loose = next((it for it in items if isinstance(it, aw.RibbonButton)
+                  and (it.Id or u'').endswith(u'%Untagged')), None)
+    if loose is None:
+        return
+    rows = [it.Items for it in items if isinstance(it, aw.RibbonRowPanel)]
+    layout = tuple(tuple((it.Id or u'').split(u'%')[-1] for it in row
+                         if isinstance(it, aw.RibbonButton)) for row in rows)
+    # Меняем только прежнюю раскладку 2+3+3. Сохраняем родные команды Revit.
+    if layout[2:5] != ((u'Stack', u'Reverse'), (u'Axis', u'LeadLen', u'LeadAxis'),
+                       (u'Straight', u'Spread', u'Snap')):
+        return
+    a, b, c = rows[2:5]
+    if (a.Count, b.Count, c.Count) != (3, 5, 5):
+        return
+    loose.Size = aw.RibbonItemSize.Standard
+    loose.Orientation = a[0].Orientation
+    a.Add(aw.RibbonRowBreak())
+    for dest, src, button in ((a, b, b[4]), (b, c, c[4]), (c, items, loose)):
+        src.Remove(button)
+        dest.Add(button)
+
+
 def compact(uiapp=None):
     """Убрать подписи у кнопок в стопках панели «Оформить» — только значки.
 
@@ -77,6 +101,10 @@ def compact(uiapp=None):
     for p in _live_panels(xyz_tab):
         if p.Source is None or p.Source.Title not in COMPACT_PANEL:
             continue
+        try:
+            _pack_runs(p.Source.Items)
+        except Exception as ex:
+            _log(u'pack runs: %s' % ex)
         for it, stacked in _walk_stacked(p.Source.Items):
             if stacked and isinstance(it, aw.RibbonButton) and it.ShowText:
                 it.ShowText = False
@@ -183,7 +211,7 @@ def _live_panels(tab):
 def _panel_priority(p):
     """Панель из текущего бандла (Annotate2) — первая: её кнопки актуальны."""
     try:
-        return 0 if u'Annote2' in (p.Source.Id or u'') else 1
+        return 0 if p.Source.Title in COMPACT_PANEL else 1
     except Exception:
         return 1
 
@@ -351,6 +379,7 @@ def install(uiapp, buttons=BUTTONS):
     xyz_tab = _tab(title=XYZ_TAB)
     if mod is None or xyz_tab is None:
         return 0
+    compact()
     remove()
     found = {}
     names = list(buttons) + [b for g in COMPACT for b in g]
@@ -361,6 +390,8 @@ def install(uiapp, buttons=BUTTONS):
             for b in names:
                 # первая подходящая панель выигрывает: текущая — важнее старой
                 if iid.endswith(u'%' + b) and b not in found:
+                    if b == u'Untagged' and p.Source.Title not in COMPACT_PANEL:
+                        continue
                     found[b] = it
     if not found:
         _log(u'кнопки XYZ на вкладке не найдены (панелей %d)' % len(panels))

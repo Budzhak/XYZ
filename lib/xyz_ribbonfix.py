@@ -44,10 +44,11 @@ EXPECTED = {
     u'Measure': u'xyz_xyz_annotate2_layout_measure',
     u'Straight': u'xyz_xyz_annotate2_leaderform_straight',
     u'Spread': u'xyz_xyz_annotate2_leaderform_spread',
-    u'Snap': u'xyz_xyz_annotate2_leaderform_snap',
+    u'Snap': u'xyz_xyz_annotate2_leaders_snap',
+    u'Untagged': u'xyz_xyz_annotate2_leaderform_untagged',
     u'Axis': u'xyz_xyz_annotate2_leaders_axis',
     u'LeadLen': u'xyz_xyz_annotate2_leaders_leadlen',
-    u'LeadAxis': u'xyz_xyz_annotate2_leaders_leadaxis',
+    u'LeadAxis': u'xyz_xyz_annotate2_columns_leadaxis',
     u'Reset': u'xyz_xyz_annotate2_marks_reset',
     u'Merge': u'xyz_xyz_annotate2_marks_merge',
     u'Declutter': u'xyz_xyz_annotate2_marks_declutter',
@@ -472,6 +473,15 @@ def repair(uiapp):
                 name = it.Name
                 cur_cls = it.ClassName or u''
             except Exception:
+                continue
+            # После Reload старая кнопка в «Найти» ещё может быть в коллекции.
+            if name == u'Untagged' and cur_cls == u'xyz_xyz_inspect_untagged':
+                if EXPECTED[name] in asm_names:
+                    try:
+                        if it.Visible:
+                            it.Visible = False
+                    except Exception:
+                        _log(u'hide old Untagged: ' + traceback.format_exc())
                 continue
             if name not in EXPECTED:
                 continue

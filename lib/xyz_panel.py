@@ -15,13 +15,13 @@
     bundle.yaml — Reload сам их не обновляет);
   * ставит панель на прежнее место — сразу после «Разнести».
 
-Состав (db, 19.12.2026): «По красоте» — крупная кнопка, остальные 17 — мелкие
+Состав: «По красоте» — крупная кнопка, остальные 18 — мелкие
 иконками в шести стопках по 3, сгруппированных по смыслу:
     Марки (Сброс марок, Скопом, Марки без наездов)
     Раскладка (Друг под другом, Рядом, Измерить шаг)
-    Колонка (Колонка, Реверс)
-    Выноски (Марка с выноской, Длина выноски, Выноска по оси)
-    Форма выноски (Прямая выноска, Равный шаг, Конец в середину)
+    Колонка (Колонка, Реверс, Выноска по оси)
+    Выноски (Марка с выноской, Длина выноски, Конец в середину)
+    Форма выноски (Прямая выноска, Равный шаг, Безымянные)
     Нумерация (Нумерация кликами, Нумерация по часовой, Участки фреона)
 
 Значки — родной загрузчик pyRevit (pyrevit.coreutils.ribbon.ButtonIcons):
@@ -76,13 +76,14 @@ GROUPS = (
      (u'AlignH', u'xyz_xyz_annotate2_layout_alignh', u'Layout.stack/AlignH.pushbutton'),
      (u'Measure', u'xyz_xyz_annotate2_layout_measure', u'Layout.stack/Measure.pushbutton')),
     ((u'Stack', u'xyz_xyz_annotate2_columns_stack', u'Columns.stack/Stack.pushbutton'),
-     (u'Reverse', u'xyz_xyz_annotate2_columns_reverse', u'Columns.stack/Reverse.pushbutton')),
+     (u'Reverse', u'xyz_xyz_annotate2_columns_reverse', u'Columns.stack/Reverse.pushbutton'),
+     (u'LeadAxis', u'xyz_xyz_annotate2_columns_leadaxis', u'Columns.stack/LeadAxis.pushbutton')),
     ((u'Axis', u'xyz_xyz_annotate2_leaders_axis', u'Leaders.stack/Axis.pushbutton'),
      (u'LeadLen', u'xyz_xyz_annotate2_leaders_leadlen', u'Leaders.stack/LeadLen.pushbutton'),
-     (u'LeadAxis', u'xyz_xyz_annotate2_leaders_leadaxis', u'Leaders.stack/LeadAxis.pushbutton')),
+     (u'Snap', u'xyz_xyz_annotate2_leaders_snap', u'Leaders.stack/Snap.pushbutton')),
     ((u'Straight', u'xyz_xyz_annotate2_leaderform_straight', u'LeaderForm.stack/Straight.pushbutton'),
      (u'Spread', u'xyz_xyz_annotate2_leaderform_spread', u'LeaderForm.stack/Spread.pushbutton'),
-     (u'Snap', u'xyz_xyz_annotate2_leaderform_snap', u'LeaderForm.stack/Snap.pushbutton')),
+     (u'Untagged', u'xyz_xyz_annotate2_leaderform_untagged', u'LeaderForm.stack/Untagged.pushbutton')),
     ((u'NumClick', u'xyz_xyz_annotate2_numbers_numclick', u'Numbers.stack/NumClick.pushbutton'),
      (u'NumClock', u'xyz_xyz_annotate2_numbers_numclock', u'Numbers.stack/NumClock.pushbutton'),
      (u'Uchastki', u'xyz_xyz_annotate2_numbers_uchastki', u'Numbers.stack/Uchastki.pushbutton')),

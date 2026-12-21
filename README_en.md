@@ -21,7 +21,7 @@ MEP tools for Revit: tags, schematics, plenum families, fabrication sketches, qu
 
 </div>
 
-![XYZ tab on the Revit ribbon](docs/img/ribbon_ru.png)
+![Inspect, Annotate and the contextual XYZ panel. Untagged Runs is highlighted.](docs/img/ribbon_en.png)
 
 ## Contents
 
@@ -42,10 +42,10 @@ XYZ adds its own **XYZ** tab to the Revit ribbon with six panels:
 
 | Panel | Purpose |
 |---|---|
-| **Inspect** | find and select: what is selected, which filter, untagged runs |
+| **Inspect** | identify selected elements, inspect filters, filter by type and mark elements |
 | **Model** | routing alignment, plenums, sketches, links, quantities, naming, volumes |
 | **Explode** | exploded views by connections |
-| **Annotate** | tags and leaders, numbering, refrigerant runs |
+| **Annotate** | tags and leaders, numbering, refrigerant runs and untagged pipe runs |
 | **Publish** | sheet contents and numbering, vector PDF |
 | **Exchange** | schedules ⇄ Excel, schedule formatting, screen recording |
 
@@ -139,7 +139,6 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 | <img src="docs/img/icons_bg/Идентификация%20фильтра.png" width="32"> | [Which Filter](docs/Кнопки/Идентификация%20фильтра.md) | which view filters (including link filters) affect the selected element and their rules; switch a filter off from the window | [▶](docs/img/gif/Идентификация%20фильтра.gif) |
 | <img src="docs/img/icons_bg/Зафильтровать%20тип%20элемента.png" width="32"> | [Filter by Type](docs/Кнопки/Зафильтровать%20тип%20элемента.md) | a visibility filter for the type of the selected element, applied to the active view | |
 | <img src="docs/img/icons_bg/Пометить.png" width="32"> | [Mark](docs/Кнопки/Пометить.md) | writes a mark into a parameter and creates a schedule filtered by it | [▶](docs/img/gif/Пометить.gif) |
-| <img src="docs/img/icons_bg/Безымянные.png" width="32"> | [Untagged Runs](docs/Кнопки/Безымянные.md) | pipe runs without a tag on the view; «Show» selects and zooms to the whole run, «◀ / ▶» — next one | |
 
 ### Model
 
@@ -169,9 +168,11 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 |:-:|---|---|:-:|
 | <img src="docs/img/icons_bg/По%20красоте.png" width="32"> | [Tag Tools](docs/Кнопки/По%20красоте.md) | tag alignment, tag columns, tag reset, elevation marks on exploded views; experimental modes ask for confirmation | |
 | | 11 small buttons | Column, Center Leader, Even Spacing, Reset Tags, Reverse, Align Vertical, Align Horizontal, Measure Spacing, Merge Tags, Click Numbering, Clockwise Numbering — Tag Tools commands without the menu; also on the «Modify \| …» tab | |
+| | Leaders | Tag with Leader, Leader Length and Axis Leader | |
 | <img src="docs/img/icons_bg/Прямая%20выноска.png" width="32"> | [Straight Leader](docs/Кнопки/Прямая%20выноска.md) | click a tag, then where it should go — the leader becomes straight and slides along the pipe | [▶](docs/img/gif/Прямая%20выноска.gif) |
 | <img src="docs/img/icons_bg/Марки%20без%20наездов.png" width="32"> | [Declutter Tags](docs/Кнопки/Марки%20без%20наездов.md) | **new** · moves tags (all in the view or the selected ones) so the text does not overlap pipes, equipment or other tags; stray leader ends snap back to the element; tag columns and elbowed leaders are left alone; Shift+click — preview only | |
 | <img src="docs/img/icons_bg/Участки%20фреона.png" width="32"> | [Refrigerant Runs](docs/Кнопки/Участки%20фреона.md) | refrigerant liquid-line segments on a 3D scheme: number, size, elbows, height difference, length; a schedule per system | [▶](docs/img/gif/Участки%20фреона.gif) |
+| <img src="docs/img/icons_bg/Безымянные.png" width="32"> | [Untagged Runs](docs/Кнопки/Безымянные.md) | pipe runs without a tag on the view; «Show» selects and zooms to the whole run, «◀ / ▶» — next one | |
 
 ### Publish
 
@@ -192,7 +193,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 
 ## General rules
 
-- **XYZ panel on the «Modify | …» tab:** when something is selected, Identify, Which Filter, Filter by Type, Tag Tools and MEP Align are also available on Revit's contextual tab.
+- **XYZ on the Modify tab** shows Identify, Which Filter, Filter by Type, MEP Align and Tag Tools when you select an element. Crop 3D appears in 3D views. The 18 small buttons follow the same order as in Annotate. Untagged Runs is immediately to the left of Refrigerant Runs in the bottom row.
 - **Every command:** where (selection / view / model) → what (options) → before/after preview → Apply / Cancel → report. One command = one transaction, undo with **Ctrl+Z**.
 - View graphics are changed with **view filters** only, never with per-element overrides.
 - No network access, no bundled binaries. The model-change updater for elevation marks is off by default (`elev_marks_auto` in `xyz_settings.json`).
