@@ -105,6 +105,21 @@ def _log(msg):
         pass
 
 
+def _err(ex):
+    """Текст ошибки вместе с внутренним исключением.
+
+    .NET прячет причину в InnerException: без него в журнале остаётся только
+    «Exception has been thrown by the target of an invocation» (21.12.2026).
+    """
+    try:
+        inner = getattr(ex, 'InnerException', None)
+        if inner is not None:
+            return u'%s | %s' % (ex, inner)
+    except Exception:
+        pass
+    return u'%s' % ex
+
+
 class _Post(ICommand):
     """Запуск команды по её Id (Id кнопки pyRevit)."""
     def __init__(self, uiapp):
@@ -208,22 +223,50 @@ def _on_view(sender, e):
         _log(u'view: %s' % ex)
 
 
+def _delegate():
+    """Обработчик как .NET-делегат — снимать его потом можно тем же объектом.
+
+    Раньше в AppDomain клалась функция Python: при снятии .NET не узнавал
+    обработчик («Exception has been thrown by the target of an invocation»),
+    и на каждом Reload их копилось всё больше.
+    """
+    try:
+        from System import EventHandler
+        from Autodesk.Revit.UI.Events import ViewActivatedEventArgs
+        return EventHandler[ViewActivatedEventArgs](_on_view)
+    except Exception as ex:
+        _log(u'hook_view: делегат не собрать: %s' % _err(ex))
+        return None
+
+
 def hook_view(uiapp):
-    """Показывать кнопки VIEW3D_ONLY только на 3D-виде: событие ViewActivated (одно на сессию,
-    после Reload pyRevit старый обработчик снимается)."""
+    """Показывать кнопки VIEW3D_ONLY только на 3D-виде: событие ViewActivated.
+
+    Один обработчик на сессию: старый снимаем ТЕМ ЖЕ делегатом, которым ставили.
+    Каждый шаг — в своём try/except: падение снятия не должно мешать поставить
+    новый обработчик (21.12.2026, ПК Глаголево).
+    """
     from System import AppDomain
     try:
         old = AppDomain.CurrentDomain.GetData(VA_KEY)
         if old is not None:
             try:
                 uiapp.ViewActivated -= old
-            except Exception:
-                pass
-        uiapp.ViewActivated += _on_view
-        AppDomain.CurrentDomain.SetData(VA_KEY, _on_view)
-        _keep.append(_on_view)
+            except Exception as ex:
+                _log(u'hook_view: старый обработчик не снят: %s' % _err(ex))
+        d = _delegate()
+        if d is None:
+            return
+        try:
+            uiapp.ViewActivated += d
+        except Exception as ex:
+            _log(u'hook_view: обработчик не добавлен: %s' % _err(ex))
+            return
+        AppDomain.CurrentDomain.SetData(VA_KEY, d)
+        _keep.append(d)
+        _log(u'hook_view: обработчик события установлен')
     except Exception as ex:
-        _log(u'hook_view: %s' % ex)
+        _log(u'hook_view: %s' % _err(ex))
 
 
 def ensure(uiapp):
@@ -244,8 +287,21 @@ def ensure(uiapp):
             if not want.issubset(have):
                 return install(uiapp) > 0
             _sync(p.Source)
+            _vis3d(uiapp)
             return True
     return install(uiapp) > 0
+
+
+def _vis3d(uiapp):
+    """Видимость кнопок «только для 3D» — по событию И по таймеру.
+
+    Запасной путь: если обработчик ViewActivated не встал, «Подрезать 3D»
+    всё равно не должна светиться на планах (21.12.2026, ПК Глаголево).
+    """
+    try:
+        _set_3d_visible(_is3d_view(uiapp.ActiveUIDocument.ActiveView))
+    except Exception as ex:
+        _log(u'vis3d: %s' % _err(ex))
 
 
 def _sync(src):
