@@ -62,6 +62,8 @@ ICONS = os.path.join(HERE, 'icons')
 # лог — в общую папку pyRevit: путь ПК Береста на других ПК не писался
 LOG = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming', 'pyRevit',
                    'xyz_panel.log')
+# общая облачная папка: состояние панели видно с другого ПК
+CLOUD_DIR = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
 
 # имя кнопки, класс в сборке pyRevit, папка кнопки (значок + подписи)
 GROUPS = (
@@ -76,7 +78,7 @@ GROUPS = (
      (u'Reverse', u'xyz_xyz_annotate2_columns_reverse', u'Columns.stack/Reverse.pushbutton')),
     ((u'Axis', u'xyz_xyz_annotate2_leaders_axis', u'Leaders.stack/Axis.pushbutton'),
      (u'LeadLen', u'xyz_xyz_annotate2_leaders_leadlen', u'Leaders.stack/LeadLen.pushbutton'),
-     (u'LeadAxis', u'xyz_xyz_annotate2_leadaxis', u'Leaders.stack/LeadAxis.pushbutton')),
+     (u'LeadAxis', u'xyz_xyz_annotate2_leaders_leadaxis', u'Leaders.stack/LeadAxis.pushbutton')),
     ((u'Straight', u'xyz_xyz_annotate2_leaderform_straight', u'LeaderForm.stack/Straight.pushbutton'),
      (u'Spread', u'xyz_xyz_annotate2_leaderform_spread', u'LeaderForm.stack/Spread.pushbutton'),
      (u'Snap', u'xyz_xyz_annotate2_leaderform_snap', u'LeaderForm.stack/Snap.pushbutton')),
@@ -113,6 +115,39 @@ def _log(msg):
     try:
         with io.open(LOG, 'a', encoding='utf-8') as f:
             f.write(u'%s\n' % msg)
+    except Exception:
+        pass
+    _cloud_log(msg)
+
+
+def _cloud_log(msg):
+    """Журнал панели — ещё и в общую облачную папку.
+
+    ПК Глаголево: состояние его ленты видно отсюда без переписки — по этому
+    файлу видно, какая панель «Оформить» собрана и почему.
+    """
+    try:
+        if not os.path.isdir(CLOUD_DIR):
+            return
+        pc = os.environ.get('COMPUTERNAME', '?')
+        path = os.path.join(CLOUD_DIR, 'xyz_panel.log')
+        with io.open(path, 'a', encoding='utf-8') as f:
+            f.write(u'%s [%s] %s\n' % (time.strftime(u'%d.%m.%Y %H:%M:%S'), pc, msg))
+    except Exception:
+        pass
+
+
+def _cloud_report(text):
+    """Подробный срез состава панели — отдельным файлом в облаке."""
+    try:
+        if not os.path.isdir(CLOUD_DIR):
+            return
+        pc = os.environ.get('COMPUTERNAME', '?')
+        path = os.path.join(CLOUD_DIR, u'panel_%s_%s.txt'
+                            % (pc, time.strftime(u'%Y-%m-%d_%H-%M-%S')))
+        with io.open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        _log(u'срез панели в облаке: ' + os.path.basename(path))
     except Exception:
         pass
 
@@ -501,6 +536,39 @@ def _expected_names():
     return names
 
 
+def _names_of(rp):
+    """Имена кнопок панели."""
+    names = []
+    try:
+        for it in rp.GetItems():
+            try:
+                names.append(it.Name)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return names
+
+
+def _hide_panel(rp):
+    """Спрятать панель (AdWindows).
+
+    Старая копия «Оформить» остаётся в ленте после обновления плагина и
+    закрывает новую (ПК Глаголево, 21.12.2026: инженер видел старую
+    раскладку вместо новой).
+    """
+    adw = _adw_panel(rp)
+    if adw is None:
+        return False
+    try:
+        adw.IsVisible = False
+        _log(u'старая панель скрыта: %s' % (rp.Id or u''))
+        return True
+    except Exception as ex:
+        _log(u'скрыть панель: %s' % ex)
+        return False
+
+
 def _live_panel(app):
     """Живая панель «Оформить» (Revit API) и имена её кнопок.
 
@@ -508,6 +576,10 @@ def _live_panel(app):
     Снятую с ленты панель Revit не забывает, а создать новую на вкладке
     pyRevit нельзя («Unexpected tab») — поэтому состав панели меняется
     только пересборкой сессии pyRevit (Reload).
+
+    После обновления в ленте остаются ДВЕ панели с названием «Оформить»:
+    старая (из прошлого бандла) и новая (из текущего). Берём ту, что собрана
+    из текущего бандла (в её Id есть «Annotate2»), остальные прячем.
     """
     u = _uiapp(app)
     if u is None:
@@ -516,20 +588,38 @@ def _live_panel(app):
         panels = u.GetRibbonPanels(TAB)
     except Exception:
         panels = []
+    same = []
     for rp in panels:
         try:
-            if rp.Name != TITLE:
-                continue
-            names = []
-            for it in rp.GetItems():
-                try:
-                    names.append(it.Name)
-                except Exception:
-                    pass
-            return rp, names
+            if rp.Name == TITLE:
+                same.append(rp)
         except Exception:
             pass
-    return None, []
+    if not same:
+        return None, []
+    current = None
+    for rp in same:
+        try:
+            if u'Annote2' in (rp.Id or u''):
+                current = rp
+                break
+        except Exception:
+            pass
+    if current is None:
+        # панели из текущего бандла нет — берём самую полную
+        best = None
+        best_n = -1
+        for rp in same:
+            n = len(_names_of(rp))
+            if n > best_n:
+                best_n = n
+                best = rp
+        current = best
+    for rp in same:
+        if rp is current:
+            continue
+        _hide_panel(rp)
+    return current, _names_of(current)
 
 
 RELOAD_STAMP = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming',
@@ -572,6 +662,35 @@ def _ask_reload():
         return False
 
 
+def _composition(app):
+    """Подробный срез панелей «Оформить» на вкладке: id, состав, сборка."""
+    lines = []
+    u = _uiapp(app)
+    if u is None:
+        return u'UIApplication недоступен'
+    try:
+        panels = u.GetRibbonPanels(TAB)
+    except Exception:
+        panels = []
+    lines.append(u'вкладка %s: панелей %d' % (TAB, len(panels)))
+    for rp in panels:
+        try:
+            nm = rp.Name
+            pid = rp.Id
+        except Exception:
+            continue
+        if nm != TITLE:
+            continue
+        lines.append(u'ПАНЕЛЬ %r id=%r' % (nm, pid))
+        for it in rp.GetItems():
+            try:
+                lines.append(u'   - %s | %s | %s'
+                             % (it.Name, it.ClassName, it.AssemblyName))
+            except Exception:
+                pass
+    return u'\n'.join(lines)
+
+
 def ensure(uiapp, allow_reload=True):
     """Проверить панель «Оформить»: состав, значки, подсказки, место на ленте.
 
@@ -590,11 +709,12 @@ def ensure(uiapp, allow_reload=True):
     if live is not None:
         missing = [n for n in expected if n not in names]
         extra = [n for n in names if n not in expected]
-        _move_after(_live_by_title(TITLE) or _live_by_title(NEW_NAME))
+        _move_after(_adw_panel(live))
         refresh_icons(u)
         if missing or extra:
             _log(u'панель «%s» устарела: нет кнопок %s, лишние %s'
                  % (TITLE, missing, extra))
+            _cloud_report(_composition(uiapp))
             if allow_reload:
                 _ask_reload()
             return -1
