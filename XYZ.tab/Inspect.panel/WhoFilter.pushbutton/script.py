@@ -20,17 +20,16 @@ import xyz_forms as forms
 from Autodesk.Revit.DB import (BuiltInParameter, ElementId, RevitLinkInstance, Transaction, Color,
                                OverrideGraphicSettings, FilteredElementCollector, FillPatternElement,
                                FillPatternTarget, LinePatternElement)
-from Autodesk.Revit.UI import ColorSelectionDialog, ItemSelectionDialogResult
+from Autodesk.Revit.UI import ColorSelectionDialog, ItemSelectionDialogResult, FilterDialog
 from Autodesk.Revit.UI.Selection import ObjectType
 from Autodesk.Revit.Exceptions import OperationCanceledException
 import System
 from System.Windows import (Thickness, TextWrapping, VerticalAlignment, HorizontalAlignment,
-                            FontWeights, GridLength, GridUnitType, Visibility, ResizeMode)
+                            FontWeights, GridLength, GridUnitType, Visibility, SizeToContent, SystemParameters)
 from System.Windows.Controls import (Border, StackPanel, TextBlock, CheckBox, ScrollViewer,
                                      ScrollBarVisibility, Grid, ColumnDefinition, Orientation,
-                                     Button, ComboBox, ComboBoxItem, Slider, WrapPanel)
-from System.Windows.Input import Cursors
-from System.Windows.Forms import Screen
+                                     Button, ComboBox, ComboBoxItem, Slider, WrapPanel, DockPanel, Dock)
+from System.Windows.Input import Cursors, Keyboard, ModifierKeys
 
 sys.modules.pop('xyz_filters', None)
 import xyz_filters as hf
@@ -41,358 +40,29 @@ doc = revit.doc
 uidoc = revit.uidoc
 view = doc.ActiveView
 TITLE = u'Чей фильтр'
-# v3.4 · 07.11.2026: окно «Фильтры» открывается без задержки — сторож окна на user32 вместо UI Automation,
-# Idling не крутится вхолостую.
-# v3.2 · 02.11.2026: «Фильтры…» и «Изменить фильтр ▸» — открыть окно Revit «Фильтры» (нужный фильтр уже выделен),
-# после «ОК»/«Отмена» в нём «Чей фильтр» открывается снова с тем же элементом и перечитывает фильтры.
-__persistentengine__ = True
-GO = {'filters': False, 'name': None}
-WHO_ID = u'CustomCtrl_%CustomCtrl_%XYZ%Найти%WhoFilter'
 
 
-def go_filters(name=None):
-    """Закрыть окно и после него открыть «Фильтры» Revit; неприменённое — спросить."""
-    try:
-        if pending() and forms.alert(u'Есть неприменённые изменения. Применить их перед переходом в «Фильтры»?',
-                                     title=TITLE, yes=True, no=True):
-            apply_changes()
-    except Exception:
-        pass
-    GO['filters'] = True
-    GO['name'] = name
+def go_filters(fid=None):
+    """Закрыть окно XYZ до запуска штатного редактора в том же контексте Revit."""
+    if pending() and forms.alert(u'Есть неприменённые изменения. Применить их перед переходом в «Фильтры»?',
+                                 title=TITLE, yes=True, no=True):
+        if not apply_changes():
+            return
+    dlg.Tag = fid if fid is not None else ElementId.InvalidElementId
     dlg.Close()
 
 
-def _dbg(m):
+def edit_filter(fid):
     try:
-        import io, os, time as _t
-        with io.open(os.path.join(os.environ.get('TEMP', 'C:\\Temp'), 'whofilter_dbg.txt'), 'a', encoding='utf-8') as fh:
-            fh.write(u'%s %s\n' % (_t.strftime('%H:%M:%S'), m))
-    except Exception:
+        editor = FilterDialog(doc, fid)
+        try:
+            editor.Show()
+        finally:
+            editor.Dispose()
+    except OperationCanceledException:
         pass
-
-
-def _norm(s):
-    return (s or u'').replace(u'꞉', u':').replace(u'\xa0', u' ').strip().lower()
-
-
-def _pick_w32(hdlg, name):
-    """Выделить фильтр в дереве окна «Фильтры» сообщениями Windows (SysTreeView32 в том же процессе)."""
-    import ctypes
-    from ctypes import wintypes
-    u = ctypes.windll.user32
-    u.FindWindowExW.restype = ctypes.c_void_p
-    u.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
-    u.SendMessageW.restype = ctypes.c_void_p
-    u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-    u.GetWindow.restype = ctypes.c_void_p
-    u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-
-    def find_tree(h, depth=0):
-        t = u.FindWindowExW(h, None, u'SysTreeView32', None)
-        if t:
-            return t
-        if depth > 3:
-            return None
-        c = u.GetWindow(h, 5)          # GW_CHILD
-        while c:
-            r = find_tree(c, depth + 1)
-            if r:
-                return r
-            c = u.GetWindow(c, 2)      # GW_HWNDNEXT
-        return None
-
-    class TVITEMW(ctypes.Structure):
-        _fields_ = [('mask', ctypes.c_uint), ('hItem', ctypes.c_void_p), ('state', ctypes.c_uint),
-                    ('stateMask', ctypes.c_uint), ('pszText', ctypes.c_wchar_p), ('cchTextMax', ctypes.c_int),
-                    ('iImage', ctypes.c_int), ('iSelectedImage', ctypes.c_int), ('cChildren', ctypes.c_int),
-                    ('lParam', ctypes.c_void_p)]
-
-    tree = find_tree(ctypes.c_void_p(hdlg))
-    _dbg(u'w32 tree: %s' % bool(tree))
-    if not tree:
-        try:
-            u.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-            cb = ctypes.create_unicode_buffer(256)
-            seen = []
-            def walk(h, d):
-                c = u.GetWindow(h, 5)
-                while c and len(seen) < 80:
-                    u.GetClassNameW(c, cb, 255)
-                    seen.append(u'%d:%s' % (d, cb.value))
-                    if d < 3:
-                        walk(c, d + 1)
-                    c = u.GetWindow(c, 2)
-            u.GetClassNameW(ctypes.c_void_p(hdlg), cb, 255)
-            _dbg(u'hdlg=%s class=%s' % (hdlg, cb.value))
-            walk(ctypes.c_void_p(hdlg), 1)
-            _dbg(u'children: ' + u', '.join(seen))
-        except Exception as ex:
-            _dbg(u'walk err %s' % ex)
-    if not tree:
-        return False
-    buf = ctypes.create_unicode_buffer(512)
-
-    def text(hi):
-        it = TVITEMW()
-        it.mask = 1                    # TVIF_TEXT
-        it.hItem = hi
-        it.pszText = ctypes.cast(buf, ctypes.c_wchar_p)
-        it.cchTextMax = 511
-        u.SendMessageW(tree, 0x113E, None, ctypes.cast(ctypes.byref(it), ctypes.c_void_p))   # TVM_GETITEMW
-        return buf.value
-
-    want = _norm(name)
-    stack = [u.SendMessageW(tree, 0x110A, ctypes.c_void_p(0), None)]   # TVGN_ROOT
-    n = 0
-    while stack:
-        hi = stack.pop()
-        while hi:
-            n += 1
-            if _norm(text(hi)) == want:
-                u.SendMessageW(tree, 0x110B, ctypes.c_void_p(9), ctypes.c_void_p(hi))   # TVM_SELECTITEM, TVGN_CARET
-                u.SendMessageW(tree, 0x1114, None, ctypes.c_void_p(hi))                 # TVM_ENSUREVISIBLE
-                _dbg(u'w32 selected (%d checked)' % n)
-                return True
-            ch = u.SendMessageW(tree, 0x110A, ctypes.c_void_p(4), ctypes.c_void_p(hi))   # TVGN_CHILD
-            if ch:
-                stack.append(ch)
-            hi = u.SendMessageW(tree, 0x110A, ctypes.c_void_p(1), ctypes.c_void_p(hi))   # TVGN_NEXT
-            if n > 5000:
-                break
-    _dbg(u'w32 not found among %d' % n)
-    return False
-
-
-IDX = [-1]
-
-
-def _filter_index(name):
-    """Позиция фильтра в списке окна «Фильтры»: сначала фильтры по правилам, потом фильтры выбора,
-    внутри — по алфавиту без учёта регистра (как в Revit)."""
-    from Autodesk.Revit.DB import ParameterFilterElement, SelectionFilterElement
-    from System import String, StringComparison
-    import functools
-    cmpf = lambda a, b: String.Compare(a, b, StringComparison.CurrentCultureIgnoreCase)
-    rule = sorted([e.Name for e in FilteredElementCollector(doc).OfClass(ParameterFilterElement)],
-                  key=functools.cmp_to_key(cmpf))
-    sel = sorted([e.Name for e in FilteredElementCollector(doc).OfClass(SelectionFilterElement)],
-                 key=functools.cmp_to_key(cmpf))
-    if name in rule:
-        return 1 + rule.index(name)                 # строка 0 — узел «Фильтры по правилам»
-    if name in sel:
-        return 1 + len(rule) + 1 + sel.index(name)  # +1 — узел «Фильтры выбора»
-    return -1
-
-
-def _pick_keys(hdlg, idx):
-    """Список фильтров в «Фильтрах» — собственный элемент Revit (AfxWnd140u), без доступа извне.
-    В нём при открытии выделен первый фильтр; шлём ему Home и «вниз» idx раз."""
-    import ctypes
-    u = ctypes.windll.user32
-    u.GetWindow.restype = ctypes.c_void_p
-    u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-    u.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-    u.SendMessageW.restype = ctypes.c_void_p
-    u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-    cb = ctypes.create_unicode_buffer(64)
-    c = u.GetWindow(ctypes.c_void_p(hdlg), 5)
-    lst = None
-    while c:
-        u.GetClassNameW(c, cb, 63)
-        if cb.value.startswith(u'AfxWnd'):
-            lst = c
-            break
-        c = u.GetWindow(c, 2)
-    _dbg(u'keys: list=%s idx=%d' % (bool(lst), idx))
-    if not lst or idx < 0:
-        return False
-    WM_KEYDOWN, WM_KEYUP, VK_HOME, VK_DOWN = 0x100, 0x101, 0x24, 0x28
-    _dbg(u'keys: down x%d' % idx)
-    def key(vk, n=1):
-        for _ in range(n):
-            u.SendMessageW(lst, WM_KEYDOWN, ctypes.c_void_p(vk), ctypes.c_void_p(1))
-            u.SendMessageW(lst, WM_KEYUP, ctypes.c_void_p(vk), ctypes.c_void_p(0xC0000001))
-    u.SetFocus.argtypes = [ctypes.c_void_p]
-    u.SetFocus(lst)
-    u.SendMessageW(lst, 0x000B, None, None)              # WM_SETREDRAW off (только список)
-    try:
-        key(VK_HOME)
-        key(VK_DOWN, idx)
-    finally:
-        u.SendMessageW(lst, 0x000B, ctypes.c_void_p(1), None)
-        u.RedrawWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
-        u.RedrawWindow(lst, None, None, 0x0001 | 0x0004 | 0x0100)
-    return True
-
-
-def _pick(win, name):
-    """Выделить фильтр name в дереве окна «Фильтры»: сначала через UIA, иначе — фокус на дерево и набор имени
-    (поиск по первым буквам, как при ручном вводе в списке Windows)."""
-    return   # выделение фильтра в списке отключено по решению db 02.11 (переборка клавишами слишком медленная)
-    from System.Windows.Automation import (AutomationElement, TreeScope, PropertyCondition, ControlType,
-                                           SelectionItemPattern, ScrollItemPattern)
-    items = win.FindAll(TreeScope.Descendants,
-                        PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TreeItem))
-    _dbg(u'tree items: %d, first: %s' % (items.Count, u' | '.join(items[i].Current.Name for i in range(min(4, items.Count)))))
-    want = _norm(name)
-    for i in range(items.Count):
-        it = items[i]
-        if _norm(it.Current.Name) == want:
-            try:
-                it.GetCurrentPattern(ScrollItemPattern.Pattern).ScrollIntoView()
-            except Exception:
-                pass
-            it.GetCurrentPattern(SelectionItemPattern.Pattern).Select()
-            _dbg(u'selected via UIA')
-            return
-    tree = win.FindFirst(TreeScope.Descendants,
-                         PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Tree))
-    _dbg(u'tree control: %s' % (tree is not None))
-    if tree is not None:
-        tree.SetFocus()
-    import time as _tm
-    _tm.sleep(0.35)   # фокус в окне «Фильтры» по умолчанию — на списке фильтров; набор имени = поиск по буквам
-    import clr
-    clr.AddReference('System.Windows.Forms')
-    from System.Windows.Forms import SendKeys
-    esc = u''.join((u'{%s}' % c) if c in u'+^%~(){}[]' else c for c in name.replace(u'꞉', u':'))
-    SendKeys.SendWait(esc)
-    _dbg(u'typed name')
-
-
-def _relaunch_later(uiapp):
-    """Запуск не из обработчика Idling (Revit запрещает подписки/команды изнутри него): таймер WPF на UI-потоке."""
-    from System.Windows.Threading import DispatcherTimer
-    from System import TimeSpan, EventHandler
-    tm = DispatcherTimer()
-    tm.Interval = TimeSpan.FromMilliseconds(250)
-
-    def tick(s, e):
-        tm.Stop()
-        _relaunch(uiapp)
-    tm.Tick += EventHandler(tick)
-    tm.Start()
-    _dbg(u'relaunch scheduled')
-
-
-def _relaunch(uiapp):
-    try:
-        import clr
-        clr.AddReference('AdWindows')
-        from Autodesk.Windows import ComponentManager
-        for tab in ComponentManager.Ribbon.Tabs:
-            for pnl in tab.Panels:
-                for it in pnl.Source.Items:
-                    if getattr(it, 'Id', None) == WHO_ID:
-                        it.CommandHandler.Execute(it)
-                        _dbg(u'relaunch via ribbon (first)')
-                        return
     except Exception as ex:
-        _dbg(u'ribbon first err %s' % ex)
-    _relaunch_post(uiapp)
-
-
-def _relaunch_post(uiapp):
-    from Autodesk.Revit.UI import RevitCommandId
-    try:
-        cid = RevitCommandId.LookupCommandId(WHO_ID)
-        can = cid is not None and uiapp.CanPostCommand(cid)
-        _dbg(u'relaunch cid=%s can=%s' % (cid is not None, can))
-        if can:
-            uiapp.PostCommand(cid)
-            return
-    except Exception as ex:
-        _dbg(u'post err %s' % ex)
-    try:
-        import clr
-        clr.AddReference('AdWindows')
-        from Autodesk.Windows import ComponentManager
-        for tab in ComponentManager.Ribbon.Tabs:
-            for pnl in tab.Panels:
-                for it in pnl.Source.Items:
-                    if getattr(it, 'Id', None) == WHO_ID:
-                        it.CommandHandler.Execute(it)
-                        _dbg(u'relaunch via ribbon')
-                        return
-        _dbg(u'ribbon item not found')
-    except Exception as ex:
-        _dbg(u'ribbon err %s' % ex)
-
-
-def open_filters_and_return(name):
-    """«Фильтры» Revit через PostCommand; сторож UIA выделяет фильтр и ждёт закрытия окна,
-    затем Idling один раз запускает «Чей фильтр» заново (выделение элемента сохраняется)."""
-    import time
-    import clr
-    from System import EventHandler
-    from System.Threading import Thread, ThreadStart
-    from Autodesk.Revit.UI import RevitCommandId, PostableCommand
-    from Autodesk.Revit.UI.Events import IdlingEventArgs
-    try:
-        IDX[0] = _filter_index(name) if name else -1
-    except Exception as ex:
-        _dbg(u'idx err %s' % ex)
-    uiapp = __revit__
-    st = {'seen': False, 'gone': False, 't0': time.time()}
-
-    def watcher():
-        # v3.4 · 07.11.2026: без UI Automation. UIA из фонового потока опрашивал окна самого Revit
-        # каждые 0,25 с — вызовы уходили в UI-поток Revit и тормозили открытие «Фильтров» на секунды.
-        # Теперь — user32.FindWindowW по заголовку (мгновенно, UI-поток не трогает) + проверка процесса.
-        try:
-            import ctypes
-            u = ctypes.windll.user32
-            u.FindWindowW.restype = ctypes.c_void_p
-            u.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-            u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
-            u.IsWindowVisible.argtypes = [ctypes.c_void_p]
-            from System.Diagnostics import Process
-            pid = Process.GetCurrentProcess().Id
-
-            def dlg_open():
-                for title in (u'Фильтры', u'Filters'):
-                    h = u.FindWindowW(None, title)
-                    if h and u.IsWindowVisible(h):
-                        p = ctypes.c_ulong(0)
-                        u.GetWindowThreadProcessId(h, ctypes.byref(p))
-                        if p.value == pid:
-                            return True
-                return False
-            _dbg(u'watcher(w32) start pid=%s name=%s' % (pid, name))
-            while time.time() - st['t0'] < 1800:
-                if dlg_open():
-                    if not st['seen']:
-                        _dbg(u'dialog seen %.2f s' % (time.time() - st['t0']))
-                    st['seen'] = True
-                elif st['seen']:
-                    st['gone'] = True
-                    return
-                time.sleep(0.1 if not st['seen'] else 0.3)
-        except Exception as ex:
-            _dbg(u'watcher err %s' % ex)
-            st['gone'] = st['seen']
-
-    def on_idle(s, e):
-        if st['gone'] or not st.get('lg'):
-            st['lg'] = 1
-            _dbg(u'idle seen=%s gone=%s' % (st['seen'], st['gone']))
-        if st['gone'] or (not st['seen'] and time.time() - st['t0'] > 20):
-            try:
-                uiapp.Idling -= HANDLER[0]
-            except Exception:
-                pass
-            if st['gone']:
-                _relaunch_later(uiapp)
-        # v3.4: без SetRaiseWithoutDelay — Idling не крутится вхолостую, пока открыты «Фильтры»
-
-    HANDLER = [EventHandler[IdlingEventArgs](on_idle)]
-    th = Thread(ThreadStart(watcher))
-    th.IsBackground = True
-    th.Start()
-    uiapp.PostCommand(RevitCommandId.LookupPostableCommandId(PostableCommand.Filters))
-    uiapp.Idling += HANDLER[0]
-    _dbg(u'posted Filters, idling subscribed')
+        forms.alert(u'Не удалось открыть «Фильтры» Revit.\n%s' % ex, title=TITLE)
 
 
 def _iv(eid):
@@ -593,118 +263,121 @@ def cat_owner(cat):
     return owner_for(bip)
 
 
-try:
-    fids = list(owner.GetOrderedFilters())
-except Exception:
-    fids = list(owner.GetFilters())
-
-# ------------------------------------------------------------ 3. проверка
-rows = []
-fids = [i for i in fids if not xyz_fade.is_helper(doc.GetElement(i))]
-for k, fid in enumerate(fids, start=1):
-    f = doc.GetElement(fid)
-    hits, unknown, why = 0, 0, set()
-    caches = {}
-    for el, ldoc, _ in targets:
-        ok, reason = hf.applies(doc, f, el, ldoc, caches.setdefault(id(ldoc), {}))
-        if ok:
-            hits += 1
-        elif ok is None:
-            unknown += 1
-        if reason:
-            why.add(reason)
+def read_rows():
     try:
-        enabled = owner.GetIsFilterEnabled(fid)
+        fids = list(owner.GetOrderedFilters())
     except Exception:
-        enabled = True
-    visible = owner.GetFilterVisibility(fid)
-    ogs = owner.GetFilterOverrides(fid)
-    cats = hf.category_names(doc, f) if hasattr(f, 'GetCategories') else []
-    rows.append(dict(order=k, fid=fid, f=f, name=f.Name, hits=hits, unknown=unknown, why=why,
-                     enabled=enabled, visible=visible, ogs=hf.overrides_text(ogs),
-                     color=hf.swatch_color(ogs), cats=cats, rules=hf.filter_rules_text(doc, f),
-                     orig=read_ogs(ogs), cur=read_ogs(ogs)))
-    fd = xyz_fade.current(doc, owner, f) if hasattr(f, 'GetCategories') else 0
-    rows[-1].update(fade_orig=fd, fade_cur=fd, fade_n=len(xyz_fade.helpers(doc, owner, f)) if fd else 0,
-                    kind='flt', own=owner)
+        fids = list(owner.GetFilters())
 
-# ---- строки категорий выбранных элементов («Видимость/Графика» → вкладка категорий)
-_seen = set()
-for el, ldoc, _ in targets:
-    cat = el.Category
-    if cat is None:
-        continue
-    cats_chain = [cat]
-    try:
-        if cat.Parent is not None:
-            cats_chain.insert(0, cat.Parent)     # сначала родительская категория, потом подкатегория
-    except Exception:
-        pass
-    for c in cats_chain:
-        key = _iv(c.Id)
-        if key in _seen or len(_seen) >= 6:
-            continue
-        cid = c.Id
-        if ldoc is not None:                     # категория связи: встроенные id совпадают с проектом
-            pc = doc.Settings.Categories
-            try:
-                pcat = None
-                for pcc in pc:
-                    if _iv(pcc.Id) == key:
-                        pcat = pcc
-                        break
-                if pcat is None and c.Parent is not None:
-                    par = pc.get_Item(c.Parent.Name)
-                    pcat = par.SubCategories.get_Item(c.Name) if par is not None else None
-                if pcat is None:
-                    continue
-                cid = pcat.Id
-            except Exception:
-                continue
-        _seen.add(key)
-        co = cat_owner(c)
+    # ------------------------------------------------------------ 3. проверка
+    rows = []
+    fids = [i for i in fids if not xyz_fade.is_helper(doc.GetElement(i))]
+    for k, fid in enumerate(fids, start=1):
+        f = doc.GetElement(fid)
+        hits, unknown, why = 0, 0, set()
+        caches = {}
+        for el, ldoc, _ in targets:
+            ok, reason = hf.applies(doc, f, el, ldoc, caches.setdefault(id(ldoc), {}))
+            if ok:
+                hits += 1
+            elif ok is None:
+                unknown += 1
+            if reason:
+                why.add(reason)
         try:
-            ogs = co.GetCategoryOverrides(cid)
-            hidden = co.GetCategoryHidden(cid)
+            enabled = owner.GetIsFilterEnabled(fid)
         except Exception:
+            enabled = True
+        visible = owner.GetFilterVisibility(fid)
+        ogs = owner.GetFilterOverrides(fid)
+        cats = hf.category_names(doc, f) if hasattr(f, 'GetCategories') else []
+        rows.append(dict(order=k, fid=fid, f=f, name=f.Name, hits=hits, unknown=unknown, why=why,
+                         enabled=enabled, visible=visible, ogs=hf.overrides_text(ogs),
+                         color=hf.swatch_color(ogs), cats=cats, rules=hf.filter_rules_text(doc, f),
+                         orig=read_ogs(ogs), cur=read_ogs(ogs)))
+        fd = xyz_fade.current(doc, owner, f) if hasattr(f, 'GetCategories') else 0
+        rows[-1].update(fade_orig=fd, fade_cur=fd, fade_n=len(xyz_fade.helpers(doc, owner, f)) if fd else 0,
+                        kind='flt', own=owner)
+
+    # ---- строки категорий выбранных элементов («Видимость/Графика» → вкладка категорий)
+    _seen = set()
+    for el, ldoc, _ in targets:
+        cat = el.Category
+        if cat is None:
             continue
-        if co is not view and u'видимость/графику категорий' not in tpl_notes:
-            tpl_notes.append(u'видимость/графику категорий')
-        can_hide = True
+        cats_chain = [cat]
         try:
-            can_hide = co.CanCategoryBeHidden(cid)
+            if cat.Parent is not None:
+                cats_chain.insert(0, cat.Parent)     # сначала родительская категория, потом подкатегория
         except Exception:
             pass
-        rows.append(dict(order=u'Кат.', fid=cid, f=None, name=u'Категория «%s»' % (
-            (c.Parent.Name + u' : ' + c.Name) if c.Parent is not None else c.Name),
-            hits=1, unknown=0, why=set(), enabled=True, visible=not hidden, ogs=hf.overrides_text(ogs),
-            color=hf.swatch_color(ogs), cats=[], rules=u'настройка категории в «Видимость/Графика»'
-            + (u' (шаблон «%s»)' % co.Name if co is not view else u' (вид)'),
-            orig=read_ogs(ogs), cur=read_ogs(ogs), fade_orig=0, fade_cur=0, fade_n=0,
-            kind='cat', own=co, can_hide=can_hide))
+        for c in cats_chain:
+            key = _iv(c.Id)
+            if key in _seen or len(_seen) >= 6:
+                continue
+            cid = c.Id
+            if ldoc is not None:                     # категория связи: встроенные id совпадают с проектом
+                pc = doc.Settings.Categories
+                try:
+                    pcat = None
+                    for pcc in pc:
+                        if _iv(pcc.Id) == key:
+                            pcat = pcc
+                            break
+                    if pcat is None and c.Parent is not None:
+                        par = pc.get_Item(c.Parent.Name)
+                        pcat = par.SubCategories.get_Item(c.Name) if par is not None else None
+                    if pcat is None:
+                        continue
+                    cid = pcat.Id
+                except Exception:
+                    continue
+            _seen.add(key)
+            co = cat_owner(c)
+            try:
+                ogs = co.GetCategoryOverrides(cid)
+                hidden = co.GetCategoryHidden(cid)
+            except Exception:
+                continue
+            if co is not view and u'видимость/графику категорий' not in tpl_notes:
+                tpl_notes.append(u'видимость/графику категорий')
+            can_hide = True
+            try:
+                can_hide = co.CanCategoryBeHidden(cid)
+            except Exception:
+                pass
+            rows.append(dict(order=u'Кат.', fid=cid, f=None, name=u'Категория «%s»' % (
+                (c.Parent.Name + u' : ' + c.Name) if c.Parent is not None else c.Name),
+                hits=1, unknown=0, why=set(), enabled=True, visible=not hidden, ogs=hf.overrides_text(ogs),
+                color=hf.swatch_color(ogs), cats=[], rules=u'настройка категории в «Видимость/Графика»'
+                + (u' (шаблон «%s»)' % co.Name if co is not view else u' (вид)'),
+                orig=read_ogs(ogs), cur=read_ogs(ogs), fade_orig=0, fade_cur=0, fade_n=0,
+                kind='cat', own=co, can_hide=can_hide))
 
-if not rows:
-    forms.alert(u'На виде «%s» нет фильтров, и у элемента не нашлось категории.' % view.Name, title=TITLE)
-    raise SystemExit
+    if not rows:
+        forms.alert(u'На виде «%s» нет фильтров, и у элемента не нашлось категории.' % view.Name, title=TITLE)
+        raise SystemExit
 
-# ---- «Графика элемента» на самом виде (не фильтр) — только показать
-el_notes = []
-for el, ldoc, _ in targets[:50]:
-    if ldoc is not None:
-        continue
-    try:
-        if hf.overrides_text(view.GetElementOverrides(el.Id)):
-            el_notes.append(_iv(el.Id))
-    except Exception:
-        pass
-tpl_note = u''
-if tpl_notes:
-    tpl_note = (u'Шаблоном «%s» управляются %s — изменения запишутся в шаблон и коснутся всех видов '
-                u'с этим шаблоном.' % (TPL.Name, u' и '.join(tpl_notes)))
-if el_notes:
-    tpl_note += (u'\nУ элемента задана «Графика элемента» на самом виде (id %s) — она главнее фильтров и '
-                 u'категорий; здесь не меняется.' % u', '.join(str(x) for x in el_notes[:5]))
-    tpl_note = tpl_note.strip()
+    # ---- «Графика элемента» на самом виде (не фильтр) — только показать
+    el_notes = []
+    for el, ldoc, _ in targets[:50]:
+        if ldoc is not None:
+            continue
+        try:
+            if hf.overrides_text(view.GetElementOverrides(el.Id)):
+                el_notes.append(_iv(el.Id))
+        except Exception:
+            pass
+    tpl_note = u''
+    if tpl_notes:
+        tpl_note = (u'Шаблоном «%s» управляются %s — изменения запишутся в шаблон и коснутся всех видов '
+                    u'с этим шаблоном.' % (TPL.Name, u' и '.join(tpl_notes)))
+    if el_notes:
+        tpl_note += (u'\nУ элемента задана «Графика элемента» на самом виде (id %s) — она главнее фильтров и '
+                     u'категорий; здесь не меняется.' % u', '.join(str(x) for x in el_notes[:5]))
+        tpl_note = tpl_note.strip()
+    return rows, tpl_note
+
 
 # ------------------------------------------------------------ 4. окно
 B = forms._brush
@@ -717,50 +390,6 @@ except Exception:
 head = u'%s · %s%s' % (el0.Category.Name, tname, (u' · ' + lab0) if lab0 else u'')
 if n_t > 1:
     head = u'Выделено элементов: %d (первый: %s)' % (n_t, head)
-
-dlg = forms._Dialog(TITLE, width=900)
-dlg.ResizeMode = ResizeMode.CanResize
-n_hit = sum(1 for r in rows if r['hits'] and r['kind'] == 'flt')
-n_flt = sum(1 for r in rows if r['kind'] == 'flt')
-dlg._s.Text = u'%s · вид «%s» · действуют фильтров: %d из %d' % (head, view.Name, n_hit, n_flt)
-dlg._s.Visibility = Visibility.Visible
-if tpl_note:
-    t = TextBlock()
-    t.Text = tpl_note
-    t.TextWrapping = TextWrapping.Wrap
-    t.Foreground = B(forms.RED)
-    t.Margin = Thickness(0, 0, 0, 8)
-    dlg.body.Children.Add(t)
-hint = TextBlock()
-hint.Text = (u'Сверху вниз — по приоритету (при конфликте побеждает фильтр выше в списке «Видимость/Графика»). '
-             u'«Вкл.» — фильтр работает; «Видим.» — элементы фильтра показаны; «Графика ▾» — линии, штриховки, '
-             u'прозрачность, полутон, как в «Видимость/Графика». «Применить» — сразу на виде, окно остаётся открытым.')
-hint.TextWrapping = TextWrapping.Wrap
-hint.Foreground = B(forms.MUTE)
-hint.FontSize = 11.5
-hint.Margin = Thickness(0, 0, 0, 8)
-dlg.body.Children.Add(hint)
-show_all = CheckBox()
-show_all.Content = u'Показать и те фильтры, что не действуют на элемент'
-show_all.Margin = Thickness(0, 0, 0, 8)
-dlg.body.Children.Add(show_all)
-
-panel = StackPanel()
-sv = ScrollViewer()
-sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-sv.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-sv.MaxHeight = max(240, Screen.PrimaryScreen.WorkingArea.Height - 330)
-sv.Content = panel
-frame = Border()
-frame.BorderBrush = B(forms.LINE)
-frame.BorderThickness = Thickness(1)
-frame.Background = B('#FFFFFF')
-frame.Child = sv
-dlg.body.Children.Add(frame)
-
-state = {}       # fid -> [enabled, visible]
-row_borders = []
-
 
 # ---- мелкие элементы управления редактора графики
 def _hex(c):
@@ -1133,7 +762,7 @@ def make_row(r):
         tf.Margin = Thickness(0, 2, 0, 0)
         tf.HorizontalAlignment = HorizontalAlignment.Left
         tf.ToolTip = u'Открыть окно Revit «Фильтры» (категории, правила). После «ОК» или «Отмена» это окно откроется снова.'
-        tf.MouseLeftButtonUp += lambda s, e, n=r['name']: go_filters(n)
+        tf.MouseLeftButtonUp += lambda s, e, fid=r['fid']: go_filters(fid)
         txt.Children.Add(tf)
     ed = StackPanel()
     ed.Visibility = Visibility.Collapsed
@@ -1183,10 +812,6 @@ def make_row(r):
     row_borders.append((bd, r))
 
 
-for r in rows:
-    make_row(r)
-
-
 def refresh(s=None, e=None):
     allv = bool(show_all.IsChecked)
     shown = 0
@@ -1196,11 +821,6 @@ def refresh(s=None, e=None):
         shown += 1 if vis else 0
     if not shown and not allv:
         show_all.IsChecked = True
-
-
-show_all.Checked += refresh
-show_all.Unchecked += refresh
-refresh()
 
 
 # ------------------------------------------------------------ 5. применить (окно остаётся открытым)
@@ -1330,33 +950,113 @@ def on_unfade(s, e):
         pass
 
 
-fb = Button()
-fb.Content = u'Фильтры…'
-fb.Margin = Thickness(0, 0, 8, 0)
-fb.MinWidth = 90
-fb.ToolTip = u'Окно Revit «Фильтры»: категории и правила. После «ОК» или «Отмена» это окно откроется снова.'
-fb.Click += lambda s, e: go_filters(None)
-dlg.footer.Children.Add(fb)
-ub = Button()
-ub.Content = u'Убрать всю блёклость'
-ub.Margin = Thickness(0, 0, 24, 0)
-ub.MinWidth = 90
-ub.ToolTip = u'Удалить все служебные фильтры «zz_блёк …» с этого вида (или шаблона)'
-ub.Click += on_unfade
-dlg.footer.Children.Add(ub)
+def scroll_list(sender, e):
+    # Ctrl+колесо обрабатывает forms.adaptive. Закрытые списки графики
+    # не должны менять выбранную штриховку или толщину при прокрутке.
+    if e.Handled or (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control or not e.Delta:
+        return
+    if sender.ScrollableHeight > 0:
+        lines = SystemParameters.WheelScrollLines
+        step = sender.ViewportHeight if lines < 0 else lines * 16.0
+        sender.ScrollToVerticalOffset(sender.VerticalOffset - step * e.Delta / 120.0)
+        e.Handled = True
 
-for text, handler, primary, cancel in ((u'Закрыть', on_close, False, True), (u'Применить', on_apply, False, False),
-                                       (u'ОК', on_ok, True, False)):
-    b = Button()
-    b.Content = text
-    b.Margin = Thickness(8, 0, 0, 0)
-    b.MinWidth = 90
-    b.IsDefault = primary
-    b.IsCancel = cancel
-    b.Click += handler
-    dlg.footer.Children.Add(b)
 
-forms.adaptive(dlg, 'whofilter')
-dlg.ShowDialog()
-if GO['filters']:
-    open_filters_and_return(GO['name'])
+keep_all, offset = False, 0.0
+while True:
+    rows, tpl_note = read_rows()
+    dlg = forms._Dialog(TITLE, width=900)
+    dlg.SizeToContent = SizeToContent.Manual
+    dlg.Height = min(820, SystemParameters.WorkArea.Height * 0.9)
+    dlg.Tag = None
+    n_hit = sum(1 for r in rows if r['hits'] and r['kind'] == 'flt')
+    n_flt = sum(1 for r in rows if r['kind'] == 'flt')
+    dlg._s.Text = u'%s · вид «%s» · действуют фильтров: %d из %d' % (head, view.Name, n_hit, n_flt)
+    dlg._s.Visibility = Visibility.Visible
+    if tpl_note:
+        t = TextBlock()
+        t.Text = tpl_note
+        t.TextWrapping = TextWrapping.Wrap
+        t.Foreground = B(forms.RED)
+        t.Margin = Thickness(0, 0, 0, 8)
+        dlg.body.Children.Add(t)
+    hint = TextBlock()
+    hint.Text = (u'Сверху вниз — по приоритету (при конфликте побеждает фильтр выше в списке «Видимость/Графика»). '
+                 u'«Вкл.» — фильтр работает; «Видим.» — элементы фильтра показаны; «Графика ▾» — линии, штриховки, '
+                 u'прозрачность, полутон, как в «Видимость/Графика». «Применить» — сразу на виде, окно остаётся открытым.')
+    hint.TextWrapping = TextWrapping.Wrap
+    hint.Foreground = B(forms.MUTE)
+    hint.FontSize = 11.5
+    hint.Margin = Thickness(0, 0, 0, 8)
+    dlg.body.Children.Add(hint)
+    show_all = CheckBox()
+    show_all.Content = u'Показать и те фильтры, что не действуют на элемент'
+    show_all.Margin = Thickness(0, 0, 0, 8)
+    show_all.IsChecked = keep_all
+    dlg.body.Children.Add(show_all)
+
+    panel = StackPanel()
+    sv = ScrollViewer()
+    sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+    sv.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    sv.CanContentScroll = False
+    sv.PreviewMouseWheel += scroll_list
+    sv.Content = panel
+    frame = Border()
+    frame.BorderBrush = B(forms.LINE)
+    frame.BorderThickness = Thickness(1)
+    frame.Background = B('#FFFFFF')
+    frame.Child = sv
+    # StackPanel измеряет детей с бесконечной высотой. Отдаём списку остаток
+    # DockPanel между заголовком и кнопками, в том числе при масштабировании.
+    DockPanel.SetDock(dlg.body, Dock.Top)
+    dlg.body.Margin = Thickness(18, 14, 18, 0)
+    frame.Margin = Thickness(18, 0, 18, 14)
+    dlg.Content.Children.Add(frame)
+
+    state = {}       # fid -> [enabled, visible]
+    row_borders = []
+
+
+    for r in rows:
+        make_row(r)
+
+
+    show_all.Checked += refresh
+    show_all.Unchecked += refresh
+    refresh()
+
+
+    fb = Button()
+    fb.Content = u'Фильтры…'
+    fb.Margin = Thickness(0, 0, 8, 0)
+    fb.MinWidth = 90
+    fb.ToolTip = u'Окно Revit «Фильтры»: категории и правила. После «ОК» или «Отмена» это окно откроется снова.'
+    fb.Click += lambda s, e: go_filters(None)
+    dlg.footer.Children.Add(fb)
+    ub = Button()
+    ub.Content = u'Убрать всю блёклость'
+    ub.Margin = Thickness(0, 0, 24, 0)
+    ub.MinWidth = 90
+    ub.ToolTip = u'Удалить все служебные фильтры «zz_блёк …» с этого вида (или шаблона)'
+    ub.Click += on_unfade
+    dlg.footer.Children.Add(ub)
+
+    for text, handler, primary, cancel in ((u'Закрыть', on_close, False, True), (u'Применить', on_apply, False, False),
+                                           (u'ОК', on_ok, True, False)):
+        b = Button()
+        b.Content = text
+        b.Margin = Thickness(8, 0, 0, 0)
+        b.MinWidth = 90
+        b.IsDefault = primary
+        b.IsCancel = cancel
+        b.Click += handler
+        dlg.footer.Children.Add(b)
+
+    forms.adaptive(dlg, 'whofilter', min_w=680, min_h=420)
+    sv.ScrollToVerticalOffset(offset)
+    dlg.ShowDialog()
+    if dlg.Tag is None:
+        break
+    keep_all, offset = bool(show_all.IsChecked), sv.VerticalOffset
+    edit_filter(dlg.Tag)

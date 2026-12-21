@@ -26,10 +26,8 @@
     способом (clean_obsolete_panels) — иначе остаётся вторая панель с тем же
     заголовком;
   * изменения состава ленты применяются при следующей штатной загрузке pyRevit;
-  * ручной Reload не ограничивается интервалом между проверками.
-
-При первом запуске Revit используем локальный код. На Reload проверяем
-обновления, если в xyz_settings не установлено 'auto_update' = False.
+  * при запуске Revit и каждом Reload проверяем обновления без паузы,
+    если в xyz_settings не установлено 'auto_update' = False.
 
 Адрес репозитория берётся из extension.json ('url'), чтобы не хардкодить.
 """
@@ -1221,7 +1219,7 @@ def state():
         val = xyz_settings.get('auto_update')
     except Exception:
         val = '?'
-    return u'auto_update=%s, проверка при Reload, версия=%s' % (val, version())
+    return u'auto_update=%s, проверка при запуске и Reload, версия=%s' % (val, version())
 
 
 def reload_pyrevit(delay_s=0):
