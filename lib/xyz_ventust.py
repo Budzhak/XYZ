@@ -12,7 +12,8 @@ MM = 1.0 / 304.8
 INSTALL_TYPES = [u'Приточная',u'Вытяжная']
 TYPE_CODE = {u'Приточная':u'П',u'Вытяжная':u'В'}
 BODY_TYPES = [u'Напольная',u'Подвесная']
-CONN_SIDES = [u'Слева',u'Справа',u'Сверху']
+CONN_SIDES = [u'Слева',u'Справа',u'Сверху',u'Сбоку слева',u'Сбоку справа']
+SERVICE_SIDES=(u'Правая',u'Левая')
 ENDS = [u'Патрубок',u'Гибкая вставка',u'Клапан с приводом',u'Клапан + вставка',u'Вставка + клапан']
 SECTIONS = [u'Фильтр',u'Вентилятор',u'Нагрев',u'Охлаждение',u'Шумоглушитель',u'Увлажнитель',u'Свободная секция']
 # тип секции → тип в семействе знаков db_ЭУ_Секция ПВУ (по именам типов в модели db_2)
@@ -54,7 +55,7 @@ def template_sections(index):
 
 def side_of(c,key):
     if 'side' in c[key]:return c[key]['side']
-    if key=='outlet' or c['side']==CONN_SIDES[2]:return c['side']
+    if key=='outlet' or c['side'] not in CONN_SIDES[:2]:return c['side']
     return CONN_SIDES[1-CONN_SIDES.index(c['side'])]
 
 
@@ -62,14 +63,116 @@ def direction(cfg):
     if '_axis' in cfg:return cfg['_axis']
     c=cfg['conn']
     end=side_of(c,'outlet')
-    if end==CONN_SIDES[2]:
-        if side_of(c,'inlet')==end:return c.get('roof_direction',1)
+    if end not in CONN_SIDES[:2]:
+        if side_of(c,'inlet') not in CONN_SIDES[:2]:return c.get('roof_direction',1)
         return -1 if side_of(c,'inlet')==CONN_SIDES[1] else 1
     return -1 if end==CONN_SIDES[0] else 1
 
 
 def roof(cfg):
     return any(side_of(cfg['conn'],k)==CONN_SIDES[2] for k in ('inlet','outlet'))
+
+
+AIR_KEYS=('inlet','outlet')
+
+def service_sign(q):
+    # Правая грань по ходу притока (+Y) обращена к наблюдателю (+X).
+    return q.get('service_sign',direction(q))
+
+def lateral(side):
+    return side in CONN_SIDES[3:]
+
+def end_side(axis,k):
+    return CONN_SIDES[int((axis>0)==(k=='outlet'))]
+
+def orient(q,axis,service):
+    c=q['conn']
+    ends=[k for k in AIR_KEYS if side_of(c,k) in CONN_SIDES[:2]]
+    for k in ends:c[k]['side']=end_side(axis,k)
+    c['side']=c['outlet']['side']
+    c['roof_direction']=axis
+    q['service_sign']=service
+
+def air_label(p):
+    return u'Ø'+fmt(p['w']) if p.get('round') else fmt(p['w'])+u' × '+fmt(p['h'])
+
+def air_links(rows):
+    # При нескольких флажках источник всегда первый по порядку в группе.
+    ids=[(i,k) for i in range(len(rows)) for k in AIR_KEYS]
+    links=dict((k,k) for k in ids)
+    pairs=[((i,'inlet'),(i,'outlet')) for i,q in enumerate(rows) if q['conn'].get('same')]
+    if len(rows)==2:
+        pairs.extend(((0,k),(1,k)) for k in AIR_KEYS if rows[0]['conn'].get('match_'+k))
+    for a,b in pairs:
+        group=(links[a],links[b])
+        first=min(group)
+        for k in ids:
+            if links[k] in group:links[k]=first
+    return links
+
+def sync_sizes(rows):
+    if len(rows)==2 and rows[0].get('same_body'):
+        for k in ('W','H'):rows[1][k]=rows[0][k]
+    links=air_links(rows)
+    for (i,key),(j,ref) in links.items():
+        p=rows[i]['conn'][key]
+        source=rows[j]['conn'][ref]
+        p['round']=bool(source.get('round'))
+        p['w']=source['w']
+        p['h']=source['w'] if p['round'] else source['h']
+    return links
+
+def roof_margin(q,p):
+    return max(q.get('case_profile',0.),q['wall'])+(22. if p['kind'] else q['wall']+2.)
+
+def sync_roof(q):
+    """Свободные камеры для верхних и боковых врезок. Ручные секции сохраняются."""
+    secs=q['sections']
+    main=[s for s in secs if not s.get('auto_end')]
+    old=dict((s['auto_end'],s) for s in secs if s.get('auto_end'))
+    before=[(s.get('auto_end'),s.get('face'),s['len']) for s in secs]
+    for k in AIR_KEYS:
+        face=side_of(q['conn'],k)
+        if face in CONN_SIDES[:2]:continue
+        p=q['conn'][k]
+        m=roof_margin(q,p)
+        along='du' if lateral(face) else 'dv'
+        gap=max(m,p.get(along,0.)) if p.get('manual') else m
+        length=p['w' if lateral(face) else 'h']+m+gap+q['overlap']
+        sec=old.get(k,dict(type=SECTIONS[-1],qty=1,auto_end=k))
+        sec['face']=face
+        sec['len']=max(length,p.get('chamber',0.))
+        main.insert(0 if k=='inlet' else len(main),sec)
+    secs[:]=main
+    if before!=[(s.get('auto_end'),s.get('face'),s['len']) for s in main]:
+        q['D_manual']=False
+        q['D']=calc_length(main,q['overlap'])
+        return True
+    return False
+
+def section_dims(q,k):
+    face=side_of(q['conn'],k)
+    if face in CONN_SIDES[:2]:return q['W'],q['H']
+    spans=section_spans(q)
+    if not spans:return q['W'],0.
+    _,lo,hi=spans[0 if k=='inlet' else -1]
+    return (hi-lo,q['H']) if lateral(face) else (q['W'],hi-lo)
+
+def air_gaps(q,k):
+    p=q['conn'][k]
+    w,h=section_dims(q,k)
+    return ((w-p['w'])/2.,(h-p['h'])/2.)
+
+def air_offsets(q,k):
+    p=q['conn'][k]
+    if not p.get('manual'):return 0.,0.
+    a,b=air_gaps(q,k)
+    if lateral(side_of(q['conn'],k)):
+        return ((p.get('du',a)-a)*(-1 if p.get('back') else 1),
+                (p.get('dv',b)-b)*(-1 if p.get('reverse') else 1))
+    # От переднего (+X) или заднего края. Вторая ось идёт снизу вверх либо слева направо.
+    return ((a-p.get('du',a))*(-1 if p.get('back') else 1),
+            (p.get('dv',b)-b)*(-1 if p.get('reverse') else 1))
 
 
 def default_cfg(index=0):
@@ -151,6 +254,7 @@ def config_hash(cfg):
     import json
     data = dict(cfg)
     data.pop('D_manual', None)
+    if any(q.get('case_profile') for q in cfg.get('tracks',[cfg])):data['end_panels']=1
     if any(s.get('hx')==u'Роторный' for q in cfg.get('tracks',[]) for s in q['sections']):
         data['rotor_symbol']=2
     if any(s['type'] in (u'Фильтр',u'Шумоглушитель') for q in cfg.get('tracks',[cfg]) for s in q['sections']):
@@ -177,7 +281,7 @@ def pipe_layout(cfg,index,span=None):
         humid=sec['type']==u'Увлажнитель'
         diam=opt.get('diam',32. if drain else 20. if humid else 25.)
         length=opt.get('length',100.)
-        side=opt.get('side',0)
+        side=opt.get('side',int(service_sign(cfg)<0))
         def radius(key,default):
             return settings.get(key,{}).get('diam',default)/2.
         if humid:
@@ -198,6 +302,8 @@ def pipe_layout(cfg,index,span=None):
         y=(hi-lo)*.5
         if sec.get('pipe_mode',0)==1:
             y,z=opt.get('y',y),opt.get('z',z)
+            if opt.get('right'):y=hi-lo-y
+            if opt.get('upper'):z=h-z
         out.append(dict(role=role,diam=diam,length=length,side=side,y=y,z=z))
     return out
 
@@ -228,14 +334,14 @@ def pipe_parts(cfg):
             name=u'%s · %02d · %s · %s'%(INSTALL_TYPES[flow],idx+1,sec['type'],p['role'])
             system='Sanitary' if p['role']==u'Дренаж' else 'DomesticColdWater' if sec['type']==u'Увлажнитель' else 'SupplyHydronic' if p['role']==u'Вход' else 'ReturnHydronic'
             yield dict(role='pipe',c=base,n=(sign,0,0),d=p['length'],diam=p['diam'],section=i,
-                       name=name,system=system,inlet=p['role']==u'Вход')
+                       pipe_role=p['role'],name=name,system=system,inlet=p['role']==u'Вход')
 
 def checks(cfg,physical=False):
     errs, warns = [], []
     w,h,l = cfg['W'],cfg['H'],cfg['D']
     t = cfg['wall']
     cn = cfg['conn']
-    if side_of(cn,'inlet')==side_of(cn,'outlet')!=CONN_SIDES[2]:
+    if side_of(cn,'inlet')==side_of(cn,'outlet') in CONN_SIDES[:2]:
         errs.append(u'Вход и выход на одном торце пересекутся.')
     if cfg['inst'] not in INSTALL_TYPES or any(q['type'] not in SECTIONS+[HX,RC] for q in cfg['sections']):
         errs.append(u'Используйте однопоточную установку. Узлы задаются в присоединениях.')
@@ -246,7 +352,7 @@ def checks(cfg,physical=False):
         limit=(min([w,h]+[hi-lo for sec,lo,hi in section_spans(cfg)])-10.)/2.
         if rim>limit and limit>=0:
             errs.append(u'Уменьшите профиль каркаса до %s мм или задайте 0.'%fmt(limit))
-    if not cfg['sections']:
+    if not any(not s.get('auto_end') for s in cfg['sections']):
         errs.append(u'Добавьте секцию.')
     if t < 0.8 or min(w,h,l) <= 2*t+10 or h<60:
         errs.append(u'Проверьте габариты и стенку (минимум 0,8 мм).')
@@ -265,12 +371,21 @@ def checks(cfg,physical=False):
             errs.append(u'Длина и ширина рамы должны превышать две ширины профиля. Профиль и высота — от 1 мм.')
     for key,label in (('inlet',u'Вход'),('outlet',u'Выход')):
         p=cn[key]
-        top=side_of(cn,key)==CONN_SIDES[2]
-        gap=max(2*t+2,44 if p['kind'] else 6)
+        chamber=side_of(cn,key) not in CONN_SIDES[:2]
         if p['kind'] not in range(len(ENDS)) or min(p['w'],p['h'])<50:
-            errs.append(label+u' — задайте сечение не меньше 50 × 50 мм.')
-        elif p['w']+max(gap,100 if top else 0)>w or p['h']+gap>(l/2. if top else h):
-            errs.append(label+u' — проверьте сечение и место под фланцы.')
+            errs.append(label+u' — минимальный размер сечения 50 мм.')
+            continue
+        if chamber and (not cfg['sections'] or cfg['sections'][0 if key=='inlet' else -1].get('auto_end')!=port_source(cfg,key,0)[1]):
+            errs.append(label+u' — нет свободной секции для врезки.')
+            continue
+        dx,dy=air_offsets(cfg,key)
+        a,b=air_gaps(cfg,key)
+        margin=roof_margin(cfg,p) if chamber else max(t+2.,22. if p['kind'] else t+3.)
+        if lateral(side_of(cn,key)):
+            # На боковой панели допустимо касание фланца с кромкой профиля.
+            margin=max(rim+(20. if p['kind'] else t),22. if p['kind'] else t+3.)
+        if min(a-abs(dx),b-abs(dy))<margin-.0001:
+            errs.append(label+u' — до каждого края нужно не менее %s мм. Проверьте сечение и отступы.'%fmt(margin))
     if any(cfg[k]<0 for k in ('current','mass','power')):
         errs.append(u'Ток, мощность и масса не могут быть отрицательными.')
     if not cfg['model'] or not cfg['maker'] or any(ch in family_name(cfg) for ch in u'\\/:*?"<>|{}[];~\x60'):
@@ -310,6 +425,7 @@ def param_plan(cfg):
     def add(name, value, kind):
         pairs.append((name, value, kind))
 
+    add(u'db_Сторона обслуживания',SERVICE_SIDES[int(service_sign(cfg)!=direction(cfg))],'text')
     add(u'db_Каркас_Ширина профиля',cfg.get('case_profile',0.),'len')
     if cfg['body']==BODY_TYPES[0]:
         for label,value in zip((u'Длина',u'Ширина',u'Высота',u'Ширина профиля'),frame_dims(cfg)):
@@ -342,7 +458,7 @@ def param_plan(cfg):
     add(u'db_Состав секций',row,'text')
     for p in ports(cfg):
         label=u'Вход' if p['inlet'] else u'Выход'
-        add(u'db_'+label+u' установки',u'%s × %s мм, %s, %s'%(fmt(p['w']),fmt(p['h']),ENDS[p['kind']],side_of(cfg['conn'],'inlet' if p['inlet'] else 'outlet')),'text')
+        add(u'db_'+label+u' установки',u'%s мм, %s, %s'%(air_label(p),ENDS[p['kind']],p['face']),'text')
     cool = [s for s in secs if s['type'] == u'Охлаждение']
     if cool:
         add(u'db_Воздухоохладитель_Количество', float(sum([s['qty'] for s in cool])), 'num')
@@ -389,15 +505,29 @@ def ports(cfg):
     for key,sign in (('inlet',-1),('outlet',1)):
         p=c[key]
         end=sign*direction(cfg)
-        if side_of(c,key)==CONN_SIDES[2]:
-            center,n,v=(0,end*cfg['D']/4.,cfg['H']/2.),(0,0,1),(0,1,0)
+        dx,dy=air_offsets(cfg,key)
+        face=side_of(c,key)
+        flow,actual=port_source(cfg,key,0 if cfg['inst']==INSTALL_TYPES[0] else 1)
+        u=(1,0,0)
+        drive=service_sign(cfg)
+        if face not in CONN_SIDES[:2]:
+            _,lo,hi=section_spans(cfg)[0 if key=='inlet' else -1]
+            if lateral(face):
+                # В перекрёстной ПВУ направление берём по потоку, а не по ярусу.
+                axis=-direction(cfg) if '_ends' in cfg and flow else direction(cfg)
+                normal=axis if face==CONN_SIDES[4] else -axis
+                center=(normal*cfg['W']/2.,(lo+hi)/2.+dx,dy)
+                n,u,v=(normal,0,0),(0,1,0),(0,0,1)
+                drive=end
+            else:
+                center,n,v=(dx,(lo+hi)/2.+dy,cfg['H']/2.),(0,0,1),(0,1,0)
         else:
-            center,n,v=(0,end*cfg['D']/2.,0),(0,end,0),(0,0,1)
+            center,n,v=(dx,end*cfg['D']/2.,dy),(0,end,0),(0,0,1)
+            face=u'Торец слева' if end<0 else u'Торец справа'
         # Порядок приставок от корпуса наружу, даже для входа.
         modules=(('stub',),('flex',),('valve',),('valve','flex'),('flex','valve'))[p['kind']]
         depth=sum(200. if item=='valve' else 100. for item in modules)
-        flow,actual=port_source(cfg,key,0 if cfg['inst']==INSTALL_TYPES[0] else 1)
-        yield dict(c=center,n=n,v=v,w=p['w'],h=p['h'],kind=p['kind'],depth=depth,
+        yield dict(c=center,n=n,u=u,v=v,drive=drive,face=face,w=p['w'],h=p['h'],round=p.get('round',False),kind=p['kind'],depth=depth,
                    modules=modules,supply=flow==0,inlet=actual=='inlet')
 
 
@@ -414,12 +544,21 @@ def solids_plan(cfg):
         part=_box(*args)
         part['role']=role
         out.append(part)
+    pp=list(ports(cfg))
     for i,(sec,y0,y1) in enumerate(spans):
         for sign in (-1,1):
-            box('body',sign*half,y0,-hh,sign*(half-t),y1,hh)
+            if sec.get('auto_end') and pp[0 if i==0 else 1]['n'][0]==sign:
+                p=pp[0 if i==0 else 1]
+                out.append(dict(c=(sign*(half-t/2.),(y0+y1)/2.,0.),u=p['u'],v=p['v'],n=p['n'],
+                                a=y1-y0,b=2*hh,d=t,role='body',internal=True,round_hole=p['round'],
+                                holes=[(p['c'][1]-(y0+y1)/2.,p['c'][2],p['w'],p['h'])]))
+            else:box('body',sign*half,y0,-hh,sign*(half-t),y1,hh)
         box('body',-half+t,y0,-hh,half-t,y1,-hh+t)
-        if not roof(cfg):
-            box('body',-half+t,y0,hh-t,half-t,y1,hh)
+        box('body',-half+t,y0,hh-t,half-t,y1,hh)
+        if sec.get('auto_end') and pp[0 if i==0 else 1]['n'][2]:
+            p=pp[0 if i==0 else 1]
+            out[-1].update(holes=[(p['c'][0],p['c'][1]-(y0+y1)/2.,p['w'],p['h'])],
+                           round_hole=p['round'],internal=True)
     if cfg['body']==BODY_TYPES[0]:
         length,width,height,rail=frame_dims(cfg)
         left,right,front,back=frame_offsets(cfg)
@@ -434,20 +573,18 @@ def solids_plan(cfg):
                 cross.append(edge)
         for edge in cross:
             box('frame',x0+rail,edge,z,x1-rail,edge+rail,-hh)
-    pp=list(ports(cfg))
     for sign in (-1,1):
-        holes=[(0,p['c'][2],p['w'],p['h']) for p in pp if p['n'][1]==sign]
+        end_ports=[p for p in pp if p['n'][1]==sign]
+        holes=[(p['c'][0],p['c'][2],p['w'],p['h']) for p in end_ports]
         out.append(dict(c=(0,sign*(hl-t/2.),0),u=(1,0,0),v=(0,0,1),n=(0,sign,0),
-                        a=2*(half-t),b=2*(hh-t),holes=holes,d=t,role='end'))
-    if roof(cfg):
-        out.append(dict(c=(0,0,hh-t/2.),u=(1,0,0),v=(0,1,0),n=(0,0,1),
-                        a=2*(half-t),b=2*hl,holes=[(0,p['c'][1],p['w'],p['h']) for p in pp if p['n'][2]],d=t,role='end'))
+                        a=2*(half-t),b=2*(hh-t),holes=holes,d=t,role='end',
+                        round_hole=any(p['round'] for p in end_ports)))
     for end_key,p in zip(('inlet','outlet'),pp):
         first=len(out)
         def ring(start,end,thick,role):
-            part=dict(c=offset(p['c'],p['n'],(start+end)/2.),u=(1,0,0),v=p['v'],n=p['n'],
+            part=dict(c=offset(p['c'],p['n'],(start+end)/2.),u=p['u'],v=p['v'],n=p['n'],
                       a=p['w']+2*thick,b=p['h']+2*thick,d=end-start,role=role,
-                      holes=[(0,0,p['w'],p['h'])])
+                      round=p['round'],round_hole=p['round'],holes=[(0,0,p['w'],p['h'])])
             if end==p['depth']:part['port']=p
             out.append(part)
         start=0.
@@ -458,14 +595,18 @@ def solids_plan(cfg):
                 ring(start+197,start+200,20.,'stub')
                 mid=offset(p['c'],p['n'],start+100.)
                 # Привод на боковой поверхности отдельного клапана вне рамы.
-                out.append(dict(c=offset(mid,(1,0,0),p['w']/2.+43.),u=(1,0,0),v=p['v'],
-                                n=p['n'],a=80.,b=min(80.,p['h']-4),d=110.,role='damper'))
+                out.append(dict(c=offset(mid,p['u'],p['drive']*(p['w']/2.+43.)),u=p['u'],v=p['v'],
+                                n=p['n'],a=80.,b=min(80.,p['h']-4),d=110.,role='damper',drive=p['drive']))
                 # Несколько лопаток вдоль потока, строго внутри проходного сечения.
                 count=int(math.ceil(p['h']/130.))
                 for j in range(count):
                     center=offset(mid,p['v'],p['h']*((j+.5)/count-.5))
-                    out.append(dict(c=center,u=(1,0,0),v=p['v'],n=p['n'],
-                                    a=p['w']-2.,b=3.,d=p['h']/count-2.,role='blade'))
+                    chord=p['w']
+                    if p['round']:
+                        edge=abs(p['h']*((j+.5)/count-.5))+1.5
+                        chord=2*math.sqrt(max(0.,(p['w']/2.)**2-edge**2))
+                    out.append(dict(c=center,u=p['u'],v=p['v'],n=p['n'],
+                                    a=chord-2.,b=3.,d=p['h']/count-2.,role='blade'))
                 start+=200.
             elif item=='flex':
                 ring(start,start+3,20.,'stub')
@@ -493,11 +634,17 @@ def add_connector(fd,ext,p):
             if not isinstance(face,d.PlanarFace) or not normal.IsAlmostEqualTo(face.FaceNormal):continue
             if abs((face.Origin-target).DotProduct(normal))>1.e-6:continue
             sys=DuctSystemType.Global
-            ce=d.ConnectorElement.CreateDuctConnector(fd,sys,d.ConnectorProfileType.Rectangular,face.Reference)
+            profile=d.ConnectorProfileType.Round if p['round'] else d.ConnectorProfileType.Rectangular
+            ce=d.ConnectorElement.CreateDuctConnector(fd,sys,profile,face.Reference)
             w,h=p['w'],p['h']
-            if abs(ce.CoordinateSystem.BasisX.X)<0.5:w,h=h,w
-            ce.get_Parameter(d.BuiltInParameter.CONNECTOR_WIDTH).Set(w*MM)
-            ce.get_Parameter(d.BuiltInParameter.CONNECTOR_HEIGHT).Set(h*MM)
+            if p['round']:
+                rad=ce.get_Parameter(d.BuiltInParameter.CONNECTOR_RADIUS)
+                if rad is not None and not rad.IsReadOnly:rad.Set(w*MM/2.)
+                else:ce.get_Parameter(d.BuiltInParameter.CONNECTOR_DIAMETER).Set(w*MM)
+            else:
+                if abs(ce.CoordinateSystem.BasisX.DotProduct(_vec(p['u'])))<0.5:w,h=h,w
+                ce.get_Parameter(d.BuiltInParameter.CONNECTOR_WIDTH).Set(w*MM)
+                ce.get_Parameter(d.BuiltInParameter.CONNECTOR_HEIGHT).Set(h*MM)
             flow=ce.get_Parameter(d.BuiltInParameter.RBS_DUCT_FLOW_DIRECTION_PARAM)
             flow.Set(int(d.FlowDirectionType.In if p['inlet'] else d.FlowDirectionType.Out))
             return ce
@@ -546,12 +693,20 @@ def panel_bounds(cfg,i,lo,hi,top=False,stack=False):
     return lo+r,hi-r,a,b
 
 
+def end_panel(cfg):
+    rim=cfg.get('case_profile',0.)
+    return cfg['W']-2*rim,cfg['H']-2*rim
+
 def panel_lines(cfg,dy=0.,dz=0.,stack=False,cover=None):
     """Контуры панелей на обшивке, без изменения наружных габаритов."""
     if not cfg.get('case_profile'):return []
     result=[]
     hw,hh=cfg['W']/2.,cfg['H']/2.
-    holes=[(p['c'][1],p['h']/2.+21.,p['w']/2.+21.) for p in ports(cfg) if p['n'][2]]
+    a,b=end_panel(cfg)
+    l,r,bottom,top=-a/2.,a/2.,-b/2.,b/2.
+    edges=[('L',l,bottom,r,bottom),('L',r,bottom,r,top),('L',r,top,l,top),('L',l,top,l,bottom)]
+    for sign in (-1,1):
+        result.append(((0.,dy+sign*(cfg['D']/2.+.3),dz),(0,sign,0),(1,0,0),(0,0,1),edges,-1))
     for i,(sec,lo,hi) in enumerate(section_spans(cfg)):
         l,r,b,t=panel_bounds(cfg,i,lo,hi,False,stack)
         edges=[('L',l,b,l,t),('L',r,b,r,t)]
@@ -561,19 +716,7 @@ def panel_lines(cfg,dy=0.,dz=0.,stack=False,cover=None):
             result.append(((sign*(hw+.3),dy,dz),(sign,0,0),(0,1,0),(0,0,1),edges,i))
         l,r,b,t=panel_bounds(cfg,i,lo,hi,True)
         if cover and max(lo+dy,cover[0])<min(hi+dy,cover[1]):continue
-        # Вырезаем проходы под верхние присоединения и их фланцы.
-        edges=[]
-        for y in (l,r):
-            cut=max([0.]+[w for mid,h,w in holes if abs(mid-y)<=h])
-            if not cut:edges.append(('L',y,b,y,t))
-            elif t-cut>=1.:edges.extend([('L',y,b,y,-cut),('L',y,cut,y,t)])
-        for x in (b,t):
-            start=l
-            for mid,h,w in sorted(holes):
-                if abs(x)>w or mid+h<=start or mid-h>=r:continue
-                if mid-h-start>=1.:edges.append(('L',start,x,mid-h,x))
-                start=max(start,mid+h)
-            if r-start>=1.:edges.append(('L',start,x,r,x))
+        edges=[('L',l,b,l,t),('L',r,b,r,t),('L',l,b,r,b),('L',l,t,r,t)]
         if edges:result.append(((0.,dy,hh+dz+.3),(0,0,1),(0,1,0),(1,0,0),edges,i))
     return result
 
@@ -600,12 +743,6 @@ def marks(cfg):
             yield ((sign*(hw+.3),ym,0),(sign,0,0),u,(0,0,1),
                    _section_prims(st,ln,sy),i)
         x,width=0.,2*(hw-rim)
-        if roof(cfg):
-            for p in ports(cfg):
-                if not p['n'][2]:continue
-                if abs(p['c'][1]-ym)<(ln+p['h'])/2.+21:
-                    width=min(width,hw-rim-p['w']/2.-21)
-                    x=-hw+rim+width/2.
         if width<10.:continue
         yield ((x,ym,hh+.3),(0,0,1),u,(-1,0,0),
                _section_prims(st,ln,width),i)
@@ -613,11 +750,11 @@ def marks(cfg):
         if 'valve' not in p['modules']:continue
         at=100. if p['modules'][0]=='valve' else 200.
         mid=offset(p['c'],p['n'],at)
-        for axis,sign,width in (((1,0,0),-1,p['w']), (p['v'],1,p['h'])):
+        for axis,sign,width in ((p['u'],-p['drive'],p['w']), (p['v'],1,p['h'])):
             normal=tuple(sign*q for q in axis)
-            tangent=p['v'] if axis[0] else (1,0,0)
+            tangent=p['v'] if axis==p['u'] else p['u']
             yield (offset(mid,normal,width/2.+3.3),normal,p['n'],tangent,
-                   _fit_prims(SYMBOLS[u'Заслонка'],165.,min(170.,p['h'] if axis[0] else p['w']),10.),-1)
+                   _fit_prims(SYMBOLS[u'Заслонка'],165.,min(110. if p['round'] else 170.,p['h'] if axis==p['u'] else p['w']),10.),-1)
 
 
 def seams(fd,cfg,dy=0.,dz=0.,stack=False):
@@ -629,7 +766,7 @@ def seams(fd,cfg,dy=0.,dz=0.,stack=False):
         sp=d.SketchPlane.Create(fd,d.Plane.CreateByNormalAndOrigin(_vec((sign,0,0)),o))
         for sec,y,end in sorted(section_spans(cfg),key=lambda q:q[1])[1:]:
             fd.FamilyCreate.NewModelCurve(d.Line.CreateBound(_xyz((sign*w,y+dy,dz-h+.3)),_xyz((sign*w,y+dy,dz+h-.3))),sp)
-    if (not stack or dz>0.) and not roof(cfg):
+    if not stack or dz>0.:
         sp=d.SketchPlane.Create(fd,d.Plane.CreateByNormalAndOrigin(d.XYZ.BasisZ,_xyz((0,0,h+dz))))
         for sec,y,end in sorted(section_spans(cfg),key=lambda q:q[1])[1:]:
             fd.FamilyCreate.NewModelCurve(d.Line.CreateBound(_xyz((-w+.3,y+dy,h+dz)),_xyz((w-.3,y+dy,h+dz))),sp)
@@ -766,17 +903,19 @@ def _solid(fd, s):
     pl = d.Plane.CreateByNormalAndOrigin(n, o)
     sp = d.SketchPlane.Create(fd, pl)
     a2, b2 = s['a'] * MM / 2.0, s['b'] * MM / 2.0
-    pts = [o - u * a2 - v * b2, o + u * a2 - v * b2, o + u * a2 + v * b2, o - u * a2 + v * b2]
-    ca = d.CurveArray()
-    for i in range(4):
-        ca.Append(d.Line.CreateBound(pts[i], pts[(i + 1) % 4]))
     caa = d.CurveArrArray()
-    caa.Append(ca)
+    def contour(center,a,b,circular):
+        ca=d.CurveArray()
+        if circular:
+            for angle in (0.,math.pi):
+                ca.Append(d.Arc.Create(center,a,angle,angle+math.pi,pl.XVec,pl.YVec))
+        else:
+            pts=[center+u*(sx*a)+v*(sy*b) for sx,sy in ((-1,-1),(1,-1),(1,1),(-1,1))]
+            for i in range(4):ca.Append(d.Line.CreateBound(pts[i],pts[(i+1)%4]))
+        caa.Append(ca)
+    contour(o,a2,b2,s.get('round'))
     for x,y,w,h in s.get('holes',[]):
-        hole=d.CurveArray()
-        corners=[o+u*((x+sx*w/2.)*MM)+v*((y+sy*h/2.)*MM) for sx,sy in ((-1,-1),(-1,1),(1,1),(1,-1))]
-        for i in range(4):hole.Append(d.Line.CreateBound(corners[i],corners[(i+1)%4]))
-        caa.Append(hole)
+        contour(o+u*(x*MM)+v*(y*MM),w*MM/2.,h*MM/2.,s.get('round_hole'))
     return fd.FamilyCreate.NewExtrusion(True, caa, sp, s['d'] * MM)
 
 
@@ -1085,6 +1224,7 @@ HX_KINDS=(u'Пластинчатый',u'Роторный')
 HX_SYMBOLS=(u'Пластинчатый рекуператор',u'Ротор')
 
 def section_label(s):
+    if s.get('auto_end'):return u'Свободная · '+(u'вход ' if s['auto_end']=='inlet' else u'выход ')+s.get('face',CONN_SIDES[2]).lower()
     return s['type'] if s['type']!=HX else s.get('hx',HX_KINDS[0])+u' рекуп.'
 
 def hx_kind(s):
@@ -1171,10 +1311,13 @@ def physical_rows(c):
 def pair_config(a,b):
     from copy import deepcopy
     a,b=deepcopy(a),deepcopy(b)
-    for k in ('maker','model','name','current','mass','power'):b[k]=a[k]
     b['case_profile']=a.get('case_profile',0.)
+    sync_sizes([a,b])
+    for q in (a,b):sync_roof(q)
+    for k in ('maker','model','name','current','mass','power'):b[k]=a[k]
     b['body']=BODY_TYPES[1]
-    if all(side_of(b['conn'],key)==CONN_SIDES[2] for key in ('inlet','outlet')):
+    b['service_sign']=service_sign(a)
+    if all(side_of(b['conn'],key) not in CONN_SIDES[:2] for key in ('inlet','outlet')):
         b['conn']['roof_direction']=-direction(a)
     # Перестановка плеч у общего центра не меняет крайних торцов корпуса.
     left=min(-anchor(q)-q['D']/2. for q in (a,b))
@@ -1205,7 +1348,7 @@ def pair_checks(c):
                 msg=(u'Приток',u'Вытяжка')[flow]+(u' · вход' if key=='inlet' else u' · выход')+msg[msg.index(u' —'):]
             errors.append(prefix+msg)
         warnings.extend(prefix+x for x in w)
-        if i==0 and roof(q):errors.append(u'Нижний ярус · выберите торцевое присоединение под верхним рядом.')
+        if i==0 and roof(q):errors.append(u'Нижний ярус · выберите торцевое или боковое присоединение.')
     if crossed:
         for i,q in enumerate((a,b)):
             prefix=(u'Приток · ',u'Вытяжка · ')[i]
@@ -1233,7 +1376,7 @@ def pair_checks(c):
         spans=[(shared_span(q,RC),dy) for q,dy,dz in layout(c)]
         if any(s is None for s,dy in spans) or abs((spans[0][0][0]+spans[0][1])-(spans[1][0][0]+spans[1][1]))>.01:
             errors.append(u'Совместите камеры рециркуляции в двух рядах. Переместите их вплотную к рекуператору.')
-    if direction(a)==direction(b):errors.append(u'Выберите противоположные стороны выхода.')
+    if direction(a)==direction(b):errors.append(u'Задайте встречные направления притока и вытяжки.')
     return errors,warnings
 
 
