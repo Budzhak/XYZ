@@ -89,6 +89,7 @@ GROUPS = (
 
 _keep = []      # держим ссылки на панель
 _checked = []   # флаг: self-check импорта движка «Сброс марок» уже делали
+_icons_state = {'done': False}   # значки проставлены (иначе перерисовываем каждый тик)
 
 
 def _selfcheck():
@@ -450,6 +451,8 @@ def refresh_icons(uiapp=None):
             except Exception as ex:
                 _log(u'%s: tooltip %s' % (name, ex))
     _log(u'значков обновлено: %d' % n)
+    if n:
+        _icons_state['done'] = True
     return n
 
 
@@ -710,7 +713,12 @@ def ensure(uiapp, allow_reload=True):
         missing = [n for n in expected if n not in names]
         extra = [n for n in names if n not in expected]
         _move_after(_adw_panel(live))
-        refresh_icons(u)
+        # значки и подсказки — раз за сессию: Reload их не обновляет, а
+        # перерисовывать их каждый тик незачем (мигание и мусор в журнале)
+        if missing or extra:
+            _icons_state['done'] = False
+        if not _icons_state['done']:
+            refresh_icons(u)
         if missing or extra:
             _log(u'панель «%s» устарела: нет кнопок %s, лишние %s'
                  % (TITLE, missing, extra))
