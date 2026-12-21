@@ -14,7 +14,8 @@
   2. Экспортирует листы в PDF по одному (быстрее и надёжнее одного большого файла).
      Подложки связей (АР/IFC и др.) на планах и разрезах — снимком (db 22.10.2026, lib/xyz_snap.py):
      всё своё (сети, оборудование, марки, тексты) — вектором, связи — одной картинкой фоном.
-     Снимки кешируются (%APPDATA%\XYZ_pdfsnap) и пересоздаются, только если изменились вид или файл связи.
+     Виды с видимым PDF печатаются напрямую, без графических замен и снимков поверх подложки.
+     Снимки кешируются (%APPDATA%\\XYZ_pdfsnap) и пересоздаются, только если изменились вид или файл связи.
      Если снимок не получился — этот лист растром 150 dpi (запасной путь).
      Сетка листа не печатается: линии стилей из списка настройки (по умолчанию «db_Сетка листа»
      и «db_Сетка листа_Красная»; файл xyz_settings.json в папке %APPDATA%/pyRevit, ключ pdf_hide_styles)
@@ -156,26 +157,59 @@ PLAN_TYPES = (DB.ViewType.FloorPlan, DB.ViewType.CeilingPlan, DB.ViewType.Engine
               DB.ViewType.Section, DB.ViewType.Elevation, DB.ViewType.Detail)
 
 
-def heavy_sheet(sheet, links):
-    """Лист тяжёлый, если на нём план/разрез, где видна связь (АР, IFC-подложка): вектором такой лист —
-    до 50 МБ и минуты доводки, растром — пара МБ и секунды (db 22.10.2026)."""
-    lid = DB.ElementId(DB.BuiltInCategory.OST_RvtLinks)
-    for vid in sheet.GetAllPlacedViews():
-        v = doc.GetElement(vid)
-        if v is None or v.ViewType not in PLAN_TYPES:
-            continue
-        try:
-            if v.GetCategoryHidden(lid):
-                continue
-        except Exception:
-            pass
-        for li in links:
+def direct_views(sheets):
+    """Виды для прямой печати. Значение — число PDF, ноль при скрытой категории растра."""
+    by_owner = {}
+    types = {}
+    for im in DB.FilteredElementCollector(doc).OfClass(DB.ImageInstance):
+        tid = im.GetTypeId()
+        key = iv(tid)
+        if key not in types:
+            it = doc.GetElement(tid)
+            names = []
+            for element in (im, it):
+                try:
+                    names.append(DB.Element.Name.GetValue(element))
+                except Exception:
+                    names.append(getattr(element, 'Name', None))
             try:
-                if not li.IsHidden(v):
-                    return True
+                names.append(it.Path)
             except Exception:
-                return True
-    return False
+                pass  # импортированный PDF может не иметь доступного пути
+            types[key] = any((n or u'').lower().endswith(u'.pdf') for n in names)
+        if types[key]:
+            by_owner.setdefault(iv(im.OwnerViewId), set()).add(iv(im.Id))
+    result = {}
+    rc = DB.ElementId(DB.BuiltInCategory.OST_RasterImages)
+    checked = set()
+    for sh in sheets:
+        for vid in sh.GetAllPlacedViews():
+            k = iv(vid)
+            if k in checked:
+                continue
+            checked.add(k)
+            v = doc.GetElement(vid)
+            if v is None or v.ViewType not in PLAN_TYPES:
+                continue
+            # Иначе размещение снимка потребует показать все скрытые изображения.
+            if v.GetCategoryHidden(rc):
+                result[k] = 0
+                continue
+            if not by_owner:
+                continue
+            ids = by_owner.get(k, set()) | by_owner.get(iv(v.GetPrimaryViewId()), set())
+            for dep in v.GetDependentViewIds():
+                ids = ids | by_owner.get(iv(dep), set())
+            if not ids:
+                continue
+            try:
+                count = sum(1 for im in DB.FilteredElementCollector(doc, vid).OfClass(DB.ImageInstance)
+                            if iv(im.Id) in ids and not im.IsHidden(v))
+            except Exception:
+                count = len(ids)  # при сомнении сохраняем штатную графику вида
+            if count:
+                result[k] = count
+    return result
 
 
 # ---------------------------------------------------------------- подготовка видов
@@ -196,20 +230,29 @@ def clean_template():
     return t
 
 
-def prepare_views(sheets, flat):
-    tmpl = clean_template()
+def prepare_views(sheets, flat, direct):
+    tmpl = None
+    protected = set(iv(doc.GetElement(vid).ViewTemplateId) for sh in sheets
+                    for vid in sh.GetAllPlacedViews() if iv(vid) in direct)
+    protected.discard(iv(DB.ElementId.InvalidElementId))
     keep = [DB.ElementId(g) for g in GDO]
     freed = set(); done = set(); n = 0; nshade = 0
     for sh in sheets:
         for vid in sh.GetAllPlacedViews():
-            if iv(vid) in done:
+            if iv(vid) in direct or iv(vid) in done:
                 continue
             done.add(iv(vid))
             v = doc.GetElement(vid)
             if v is None or isinstance(v, DB.ViewSchedule) or v.ViewType in (DB.ViewType.Legend, DB.ViewType.DraftingView):
                 continue
+            if tmpl is None:
+                tmpl = clean_template()
             ds = v.DisplayStyle      # как сейчас видно на листе (с учётом шаблона)
             tid = v.ViewTemplateId
+            # Общий шаблон нельзя править через соседний вид с тем же шаблоном.
+            if iv(tid) in protected:
+                v.ViewTemplateId = DB.ElementId.InvalidElementId
+                tid = v.ViewTemplateId
             if isinstance(v, DB.View3D):
                 # 3D-схемы: шаблон «Графики» не применять — после него на схемах проявляется
                 # скрытая архитектура (стены, перекрытия). Достаточно «Одноцветного» стиля.
@@ -325,27 +368,6 @@ def hide_guides(sheets):
     return n
 
 
-def raster_visible(sheets):
-    """Категория «Растровые изображения» видна на видах листов (иначе снимок подложки не печатается)."""
-    rc = DB.ElementId(DB.BuiltInCategory.OST_RasterImages)
-    mp = int(DB.BuiltInParameter.VIS_GRAPHICS_MODEL)
-    for sh in sheets:
-        for vid in sh.GetAllPlacedViews():
-            v = doc.GetElement(vid)
-            if v is None or v.ViewType not in PLAN_TYPES:
-                continue
-            o = v
-            if iv(v.ViewTemplateId) > 0:
-                T = doc.GetElement(v.ViewTemplateId)
-                if not any(iv(i) == mp for i in T.GetNonControlledTemplateParameterIds()):
-                    o = T
-            try:
-                if o.GetCategoryHidden(rc):
-                    o.SetCategoryHidden(rc, False)
-            except Exception:
-                pass
-
-
 def export_options():
     o = DB.PDFExportOptions()
     o.Combine = True
@@ -401,7 +423,10 @@ def main():
     ras = pick_raster(sheets)          # помеченные db — растром, как на экране
     if ras is None:
         return
-    heavy = set(iv(s.Id) for s in sheets if iv(s.Id) not in ras and heavy_sheet(s, links))
+    direct = direct_views(sheets)
+    plan = [(s, v) for s in sheets if iv(s.Id) not in ras
+            for v in xyz_snap.link_views(doc, s, links, direct)]
+    heavy = set(iv(s.Id) for s, v in plan)
     # окно без галок (db 22.10.2026): всё нужное включено всегда — подложки связей снимком,
     # тонированные виды одноцветными, облегчение, один файл. Выбор только: снимки из кэша или заново.
     GO = u'Выгрузить'
@@ -409,18 +434,15 @@ def main():
     res = forms.CommandSwitchWindow.show(
         [GO, FRESH], title=TITLE,
         message=(u'Листов: %d, растром (помечены): %d, с подложкой связей: %d.\n'
-                 u'Наши сети, марки, тексты — вектором; связи (АР, IFC) — снимком.\n'
+                 u'Видов с PDF: %d. Печатаются напрямую, без снимков поверх подложек.\n'
                  u'Снимки берутся из кэша; «заново» — если меняли вид или связь, а снимок старый.\n'
-                 u'Модель не изменится — всё откатывается.') % (len(sheets), len(ras), len(heavy)))
+                 u'Модель не изменится — всё откатывается.') % (len(sheets), len(ras), len(heavy), sum(1 for n in direct.values() if n)))
     if not res:
         return
-    rast = True
     fresh = (res == FRESH)
     flat = True
     slim = True
     one = True
-    if not rast:
-        heavy = set()
 
     title = safe(doc.Title)
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
@@ -456,7 +478,10 @@ def main():
         t = DB.Transaction(doc, u'Подготовка видов к векторному PDF')
         t.Start()
         try:
-            nviews, nshade = prepare_views(sheets, flat)
+            for vid, count in direct.items():
+                if count:
+                    log(u'вид %s: подложек PDF %d, штатная печать без снимка' % (vid, count))
+            nviews, nshade = prepare_views(sheets, flat, direct)
             nguide = hide_guides(sheets)
             t.Commit()
             log(u'сетка листа скрыта на листах: %d' % nguide)
@@ -468,12 +493,6 @@ def main():
         # подложки связей — снимком (до экспорта, в той же откатываемой группе)
         if heavy:
             log(u'снимки подложек: листов %d' % len(heavy))
-            plan = []
-            for s in sheets:
-                if iv(s.Id) not in heavy:
-                    continue
-                for v in xyz_snap.link_views(doc, s, links):
-                    plan.append((s, v))
             done_v = {}
             for s, v in plan:
                 if stop_asked():
@@ -493,7 +512,6 @@ def main():
             t = DB.Transaction(doc, u'Подложки связей снимком')
             t.Start()
             try:
-                raster_visible([s for s, _ in plan])
                 for vid, png in done_v.items():
                     v = [x for _, x in plan if iv(x.Id) == vid][0]
                     xyz_snap.place(doc, v, png, links, log=log)
@@ -513,7 +531,7 @@ def main():
                     continue
                 for vid in s.GetAllPlacedViews():
                     v = doc.GetElement(vid)
-                    if v is None or v.ViewType not in PLAN_TYPES:
+                    if iv(vid) in direct or v is None or v.ViewType not in PLAN_TYPES:
                         continue
                     if not v.CropBoxActive:
                         rfail.add(iv(s.Id))
@@ -535,18 +553,18 @@ def main():
                     rfail.add(iv(s.Id))
                     continue
                 fdone[iv(v.Id)] = (s, v, png)
-            t = DB.Transaction(doc, u'Снимок вида поверх')
-            t.Start()
-            try:
-                raster_visible([s for s, _ in fplan])
-                for s, v, png in fdone.values():
-                    if iv(s.Id) not in rfail:
-                        xyz_snap.place_front(doc, v, png, links, log=log)
-                t.Commit()
-            except Exception:
-                if t.GetStatus() == DB.TransactionStatus.Started:
-                    t.RollBack()
-                raise
+            if fdone:
+                t = DB.Transaction(doc, u'Снимок вида поверх')
+                t.Start()
+                try:
+                    for s, v, png in fdone.values():
+                        if iv(s.Id) not in rfail:
+                            xyz_snap.place_front(doc, v, png, links, log=log)
+                    t.Commit()
+                except Exception:
+                    if t.GetStatus() == DB.TransactionStatus.Started:
+                        t.RollBack()
+                    raise
         heavy = fallback | rfail  # растром — только где снимок не получился
         opts = export_options()
         if py is None and one and not heavy:

@@ -71,16 +71,21 @@ def visible_links(doc, view, links=None):
     return res
 
 
-def link_views(doc, sheet, links=None):
+def link_views(doc, sheet, links=None, direct=None):
     """Виды листа (планы/разрезы/фасады), на которых видна хоть одна связь и есть обрезка."""
     out = []
     for vid in sheet.GetAllPlacedViews():
+        if direct and _iv(vid) in direct:
+            continue
         v = doc.GetElement(vid)
         if v is None or v.IsTemplate or v.ViewType not in PLAN_TYPES:
             continue
         if not v.CropBoxActive:
             continue
-        if visible_links(doc, v, links):
+        # IsHidden сам по себе не учитывает фильтры, рабочие наборы и выгруженные связи.
+        if visible_links(doc, v, links) and any(
+                li.GetLinkDocument() is not None
+                for li in FilteredElementCollector(doc, vid).OfClass(RevitLinkInstance)):
             out.append(v)
     return out
 
