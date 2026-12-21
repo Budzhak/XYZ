@@ -15,6 +15,7 @@
      Подложки связей (АР/IFC и др.) на планах и разрезах — снимком (db 22.10.2026, lib/xyz_snap.py):
      всё своё (сети, оборудование, марки, тексты) — вектором, связи — одной картинкой фоном.
      Виды с видимым PDF печатаются напрямую, без графических замен и снимков поверх подложки.
+     Для планов с семействами «Элементы узлов» снимок переднего плана также пропускается.
      Снимки кешируются (%APPDATA%\\XYZ_pdfsnap) и пересоздаются, только если изменились вид или файл связи.
      Если снимок не получился — этот лист растром 150 dpi (запасной путь).
      Сетка листа не печатается: линии стилей из списка настройки (по умолчанию «db_Сетка листа»
@@ -209,6 +210,29 @@ def direct_views(sheets):
                 count = len(ids)  # при сомнении сохраняем штатную графику вида
             if count:
                 result[k] = count
+    return result
+
+
+def detail_views(sheets, ras, direct):
+    """На отмеченных листах снимок поверх модели закрывает семейства «Элементы узлов».
+    Проверяем до подготовки графики и чтения кэша. На остальных листах нет снимка поверх.
+    """
+    result = set()
+    for sheet in sheets:
+        if iv(sheet.Id) not in ras:
+            continue
+        for vid in sheet.GetAllPlacedViews():
+            key = iv(vid)
+            if key in direct or key in result:
+                continue
+            v = doc.GetElement(vid)
+            if v is None or v.ViewType not in PLAN_TYPES:
+                continue
+            details = (DB.FilteredElementCollector(doc, vid)
+                       .OfCategory(DB.BuiltInCategory.OST_DetailComponents)
+                       .OfClass(DB.FamilyInstance))
+            if any(not e.IsHidden(v) for e in details):
+                result.add(key)
     return result
 
 
@@ -423,7 +447,9 @@ def main():
     ras = pick_raster(sheets)          # помеченные db — растром, как на экране
     if ras is None:
         return
-    direct = direct_views(sheets)
+    pdf = direct_views(sheets)
+    details = detail_views(sheets, ras, pdf)
+    direct = set(pdf) | details
     plan = [(s, v) for s in sheets if iv(s.Id) not in ras
             for v in xyz_snap.link_views(doc, s, links, direct)]
     heavy = set(iv(s.Id) for s, v in plan)
@@ -434,9 +460,9 @@ def main():
     res = forms.CommandSwitchWindow.show(
         [GO, FRESH], title=TITLE,
         message=(u'Листов: %d, растром (помечены): %d, с подложкой связей: %d.\n'
-                 u'Видов с PDF: %d. Печатаются напрямую, без снимков поверх подложек.\n'
+                 u'Прямая печать без снимка поверх: с PDF — %d, дополнительно с элементами узлов — %d.\n'
                  u'Снимки берутся из кэша; «заново» — если меняли вид или связь, а снимок старый.\n'
-                 u'Модель не изменится — всё откатывается.') % (len(sheets), len(ras), len(heavy), sum(1 for n in direct.values() if n)))
+                 u'Модель не изменится — всё откатывается.') % (len(sheets), len(ras), len(heavy), sum(1 for n in pdf.values() if n), len(details)))
     if not res:
         return
     fresh = (res == FRESH)
@@ -478,7 +504,9 @@ def main():
         t = DB.Transaction(doc, u'Подготовка видов к векторному PDF')
         t.Start()
         try:
-            for vid, count in direct.items():
+            for vid in details:
+                log(u'вид %s: элементы узлов, штатная печать без снимка поверх' % vid)
+            for vid, count in pdf.items():
                 if count:
                     log(u'вид %s: подложек PDF %d, штатная печать без снимка' % (vid, count))
             nviews, nshade = prepare_views(sheets, flat, direct)
