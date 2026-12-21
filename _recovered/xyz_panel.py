@@ -1,0 +1,605 @@
+# -*- coding: utf-8 -*-
+"""Панель «Оформить» на вкладке XYZ — проверка и обновление живой панели.
+
+Почему не через API Revit: панель «Оформить» РОДНАЯ — её создаёт сам pyRevit
+из бандла XYZ.tab/Annotate2.panel. Создать свою панель на вкладке pyRevit
+нельзя: UIApplication.CreateRibbonPanel отвечает «Unexpected tab» (вкладку
+создал pyRevit, а не наша надстройка). Снятую с ленты панель Revit не
+забывает. Значит состав панели меняется только пересборкой сессии pyRevit
+(Reload), а плагин следит за тем, чтобы панель была актуальной.
+
+Что делает модуль:
+  * сверяет состав живой панели с ожидаемым (GROUPS = бандл);
+  * если состав старый — пишет в лог и просит pyRevit пересобрать сессию;
+  * обновляет значки и подсказки кнопок на живой панели (тексты берутся из
+    bundle.yaml — Reload сам их не обновляет);
+  * ставит панель на прежнее место — сразу после «Разнести».
+
+Состав (db, 19.12.2026): «По красоте» — крупная кнопка, остальные 17 — мелкие
+иконками в шести стопках по 3, сгруппированных по смыслу:
+    Марки (Сброс марок, Скопом, Марки без наездов)
+    Раскладка (Друг под другом, Рядом, Измерить шаг)
+    Колонка (Колонка, Реверс)
+    Выноски (Марка с выноской, Длина выноски, Выноска по оси)
+    Форма выноски (Прямая выноска, Равный шаг, Конец в середину)
+    Нумерация (Нумерация кликами, Нумерация по часовой, Участки фреона)
+
+Значки — родной загрузчик pyRevit (pyrevit.coreutils.ribbon.ButtonIcons):
+маленький 32px@192dpi, средний 48px@192dpi, большой 64px@192dpi — ровно как
+ставит сам pyRevit. Своими картинками палитру портить нельзя (db, 19.12).
+
+    import xyz_panel
+    xyz_panel.ensure(__revit__)     # из startup.py
+"""
+import io
+import os
+import sys
+import time
+
+import clr
+clr.AddReference('AdWindows')
+clr.AddReference('PresentationCore')
+from System import AppDomain
+from System.IO import File, FileStream, FileMode, FileAccess, FileShare
+from System.Reflection import BindingFlags
+from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
+from Autodesk.Windows import ComponentManager
+from Autodesk.Revit.UI import PushButtonData
+
+try:
+    # родной загрузчик значков pyRevit — чтобы палитра была ровно как у плагина
+    from pyrevit.coreutils.ribbon import ButtonIcons
+except Exception:
+    ButtonIcons = None
+
+TAB = u'XYZ'
+TITLE = u'Оформить'
+NEW_NAME = u'Оформить_матrix'
+ANCHOR = u'Разнести'      # панель, после которой стоит «Оформить» (прежнее место)
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(os.path.dirname(HERE), 'XYZ.tab', 'Annotate2.panel')
+ICONS = os.path.join(HERE, 'icons')
+# лог — в общую папку pyRevit: путь ПК Береста на других ПК не писался
+LOG = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming', 'pyRevit',
+                   'xyz_panel.log')
+
+# имя кнопки, класс в сборке pyRevit, папка кнопки (значок + подписи)
+GROUPS = (
+    ((u'Align', u'xyz_xyz_annotate2_align', u'Align.pushbutton'),),
+    ((u'Reset', u'xyz_xyz_annotate2_marks_reset', u'Marks.stack/Reset.pushbutton'),
+     (u'Merge', u'xyz_xyz_annotate2_marks_merge', u'Marks.stack/Merge.pushbutton'),
+     (u'Declutter', u'xyz_xyz_annotate2_marks_declutter', u'Marks.stack/Declutter.pushbutton')),
+    ((u'AlignV', u'xyz_xyz_annotate2_layout_alignv', u'Layout.stack/AlignV.pushbutton'),
+     (u'AlignH', u'xyz_xyz_annotate2_layout_alignh', u'Layout.stack/AlignH.pushbutton'),
+     (u'Measure', u'xyz_xyz_annotate2_layout_measure', u'Layout.stack/Measure.pushbutton')),
+    ((u'Stack', u'xyz_xyz_annotate2_columns_stack', u'Columns.stack/Stack.pushbutton'),
+     (u'Reverse', u'xyz_xyz_annotate2_columns_reverse', u'Columns.stack/Reverse.pushbutton')),
+    ((u'Axis', u'xyz_xyz_annotate2_leaders_axis', u'Leaders.stack/Axis.pushbutton'),
+     (u'LeadLen', u'xyz_xyz_annotate2_leaders_leadlen', u'Leaders.stack/LeadLen.pushbutton'),
+     (u'LeadAxis', u'xyz_xyz_annotate2_leadaxis', u'Leaders.stack/LeadAxis.pushbutton')),
+    ((u'Straight', u'xyz_xyz_annotate2_leaderform_straight', u'LeaderForm.stack/Straight.pushbutton'),
+     (u'Spread', u'xyz_xyz_annotate2_leaderform_spread', u'LeaderForm.stack/Spread.pushbutton'),
+     (u'Snap', u'xyz_xyz_annotate2_leaderform_snap', u'LeaderForm.stack/Snap.pushbutton')),
+    ((u'NumClick', u'xyz_xyz_annotate2_numbers_numclick', u'Numbers.stack/NumClick.pushbutton'),
+     (u'NumClock', u'xyz_xyz_annotate2_numbers_numclock', u'Numbers.stack/NumClock.pushbutton'),
+     (u'Uchastki', u'xyz_xyz_annotate2_numbers_uchastki', u'Numbers.stack/Uchastki.pushbutton')),
+)
+
+_keep = []      # держим ссылки на панель
+_checked = []   # флаг: self-check импорта движка «Сброс марок» уже делали
+
+
+def _selfcheck():
+    """Проверка: движок «Сброс марок» импортируется (db, 20.12.2026).
+
+    После переноса папки Annotate.panel -> Annotate2.panel команда «Марка с
+    выноской» падала с ImportError: No module named reset_tags. Проверяем при
+    каждой загрузке расширения, результат - в xyz_panel_log.txt.
+    """
+    if _checked:
+        return
+    _checked.append(1)
+    try:
+        import xyz_axis
+        rt = xyz_axis.reset_tags_mod()
+        _log(u'selfcheck: reset_tags=%s | snap_to_element=%s | head_for=%s'
+             % (getattr(rt, '__file__', '?'),
+                hasattr(rt, 'snap_to_element'), hasattr(rt, 'head_for')))
+    except Exception as ex:
+        _log(u'selfcheck: ОШИБКА импорта - %s' % ex)
+
+
+def _log(msg):
+    try:
+        with io.open(LOG, 'a', encoding='utf-8') as f:
+            f.write(u'%s\n' % msg)
+    except Exception:
+        pass
+
+
+def _tab():
+    for t in ComponentManager.Ribbon.Tabs:
+        if t.Id == TAB:
+            return t
+    return None
+
+
+def _walk(items):
+    """Все кнопки панели, включая вложенные в стопки."""
+    for it in items:
+        yield it
+        sub = getattr(it, 'Items', None)
+        if sub is not None:
+            try:
+                for x in _walk(sub):
+                    yield x
+            except Exception:
+                pass
+
+
+def _live_by_title(title):
+    """Живая панель ленты с указанным заголовком."""
+    t = _tab()
+    if t is None:
+        return None
+    for p in t.Panels:
+        try:
+            if p.Source is not None and p.Source.Title == title:
+                return p
+        except Exception:
+            pass
+    return None
+
+
+def _live_by_id(part):
+    """Живая панель ленты, в id которой есть кусок(part)."""
+    t = _tab()
+    if t is None:
+        return None
+    for p in t.Panels:
+        try:
+            sid = p.Source.Id
+        except Exception:
+            continue
+        if sid and part in sid:
+            return p
+    return None
+
+
+def _dll():
+    """Путь к сборке pyRevit, в которой есть текущие классы кнопок."""
+    for a in AppDomain.CurrentDomain.GetAssemblies():
+        try:
+            if a.GetName().Name is None or a.GetName().Name.find('_XYZ') < 0:
+                continue
+            if a.GetType(u'xyz_xyz_annotate2_align') is not None:
+                return a.Location
+        except Exception:
+            pass
+    return None
+
+
+def _ru(path, section):
+    """Значение ru из bundle.yaml (title / tooltip)."""
+    try:
+        with io.open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except Exception:
+        return u''
+    grab = False
+    for ln in lines:
+        if not grab:
+            if ln.strip().split(':')[0] == section and ln.rstrip().endswith(':'):
+                grab = True
+            continue
+        st = ln.strip()
+        if st.startswith('ru:'):
+            v = st[3:].strip()
+            if len(v) > 1 and v[0] == v[-1] and v[0] in (u"'", u'"'):
+                v = v[1:-1]
+            return v.replace(u'\\n', u'\n')
+        if ln and not ln.startswith(' ') and not ln.startswith('\t'):
+            break
+    return u''
+
+
+def _icons(folder, big=False):
+    """Значки кнопки (маленький, показываемый) — ровно как их ставит pyRevit.
+
+    У крупной кнопки показывается большой значок (64px@192dpi), у кнопки
+    в стопке — средний (48px@192dpi); физический размер одинаковый.
+    """
+    path = os.path.join(ROOT, folder.replace('/', os.sep), 'icon.png')
+    if ButtonIcons is None:
+        return None, None
+    ic = ButtonIcons(path)
+    if big:
+        return ic.small_bitmap, ic.large_bitmap
+    return ic.small_bitmap, ic.medium_bitmap
+
+
+def _load_png(path):
+    """Загрузить PNG как BitmapSource (родной WPF-загрузчик)."""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        fs = FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+        try:
+            bmp = BitmapImage()
+            bmp.BeginInit()
+            bmp.StreamSource = fs
+            bmp.CacheOption = BitmapCacheOption.OnLoad
+            bmp.EndInit()
+            bmp.Freeze()
+            return bmp
+        finally:
+            fs.Close()
+    except Exception as ex:
+        _log(u'load png %s: %s' % (path, ex))
+        return None
+
+
+def _save_png(src, path):
+    """Сохранить BitmapSource в PNG (родной WPF-энкодер)."""
+    if src is None:
+        return False
+    try:
+        from System.Windows.Media.Imaging import BitmapFrame, PngBitmapEncoder
+        try:
+            if not os.path.exists(os.path.dirname(path)):
+                os.makedirs(os.path.dirname(path))
+        except Exception:
+            pass
+        enc = PngBitmapEncoder()
+        enc.Frames.Add(BitmapFrame.Create(src))
+        fs = File.Create(path)
+        try:
+            enc.Save(fs)
+        finally:
+            fs.Close()
+        return True
+    except Exception as ex:
+        _log(u'save png %s: %s' % (path, ex))
+        return False
+
+
+def _uiapp(app):
+    """UIApplication из того, что передал startup.py (__revit__)."""
+    try:
+        u = getattr(app, 'UIApplication', None)
+        if u is not None and hasattr(u, 'GetRibbonPanels'):
+            return u
+    except Exception:
+        pass
+    try:
+        if hasattr(app, 'GetRibbonPanels'):
+            return app
+    except Exception:
+        pass
+    return None
+
+
+def _adw_panel(rp):
+    """AdWindows-панель панели Revit (приватное поле m_RibbonPanel)."""
+    try:
+        fld = rp.GetType().GetField('m_RibbonPanel',
+                                    BindingFlags.Instance | BindingFlags.NonPublic)
+        if fld is not None:
+            return fld.GetValue(rp)
+    except Exception as ex:
+        _log(u'm_RibbonPanel: %s' % ex)
+    return None
+
+
+def _item_by_suffix(adw, suffix):
+    """Кнопка панели AdWindows по хвосту её id."""
+    try:
+        items = adw.Source.Items
+    except Exception:
+        return None
+    for it in _walk(items):
+        iid = getattr(it, 'Id', None) or u''
+        if iid.endswith(suffix):
+            return it
+    return None
+
+
+def _native_align_icons(uiapp):
+    """Значки «По красоте» с панели, собранной самим pyRevit (16x16/32x32 @96).
+
+    Панель pyRevit снята с ленты, но живёт в реестре Revit — значок можно
+    снять с неё и вернуть кнопке один в один.
+    """
+    if uiapp is None:
+        return None, None
+    panels = None
+    try:
+        panels = uiapp.GetRibbonPanels(TAB)
+    except Exception:
+        try:
+            panels = uiapp.GetRibbonPanels()
+        except Exception:
+            panels = None
+    if panels is None:
+        return None, None
+    for rp in panels:
+        try:
+            nm = rp.Name
+        except Exception:
+            continue
+        if nm != TITLE:
+            continue
+        adw = _adw_panel(rp)
+        if adw is None:
+            continue
+        it = _item_by_suffix(adw, u'%Align')
+        if it is None:
+            continue
+        try:
+            return it.Image, it.LargeImage
+        except Exception as ex:
+            _log(u'native align: %s' % ex)
+            return None, None
+    return None, None
+
+
+def _align_icons(uiapp, folders):
+    """Значки «По красоте»: с панели pyRevit, иначе из сохранённых файлов."""
+    small, large = _native_align_icons(uiapp)
+    if small is not None:
+        _save_png(small, os.path.join(ICONS, 'align_small.png'))
+        _save_png(large, os.path.join(ICONS, 'align_large.png'))
+        return small, large
+    small = _load_png(os.path.join(ICONS, 'align_small.png'))
+    large = _load_png(os.path.join(ICONS, 'align_large.png'))
+    if small is not None:
+        return small, large
+    return None, None
+
+
+def _folder_by_name():
+    d = {}
+    for grp in GROUPS:
+        for name, cls, folder in grp:
+            d[name] = folder
+    return d
+
+
+def refresh_icons(uiapp=None):
+    """Переставить значки на живой панели — тем же загрузчиком, что и у pyRevit."""
+    t = _tab()
+    if t is None:
+        return 0
+    folders = _folder_by_name()
+    align_small, align_large = _align_icons(uiapp, folders)
+    n = 0
+    for p in t.Panels:
+        try:
+            if p.Source is None or p.Source.Title != TITLE:
+                continue
+        except Exception:
+            continue
+        for it in _walk(p.Source.Items):
+            iid = getattr(it, 'Id', None) or u''
+            name = iid.split(u'%')[-1]
+            folder = folders.get(name)
+            if not folder:
+                continue
+            try:
+                if name == u'Align':
+                    if align_small is None:
+                        continue
+                    small, large = align_small, align_large
+                else:
+                    small, large = _icons(folder)
+                it.Image = small
+                it.LargeImage = large
+                n += 1
+            except Exception as ex:
+                _log(u'%s: icon %s' % (name, ex))
+            try:
+                # подсказка и заголовок - из bundle.yaml (текст кнопки свежий)
+                bdir = os.path.join(ROOT, folder.replace('/', os.sep))
+                byml = os.path.join(bdir, 'bundle.yaml')
+                tip = _ru(byml, 'tooltip')
+                ttl = _ru(byml, 'title')
+                atip = getattr(it, 'ToolTip', None)
+                if atip is not None:
+                    if ttl:
+                        atip.Title = ttl.replace(u'\n', u' ')
+                    if tip:
+                        atip.Content = tip
+                    resolve = getattr(it, 'ResolveToolTip', None)
+                    if resolve is not None:
+                        resolve()
+            except Exception as ex:
+                _log(u'%s: tooltip %s' % (name, ex))
+    _log(u'значков обновлено: %d' % n)
+    return n
+
+
+def _data(name, cls, dll, folder, big):
+    """PushButtonData кнопки: текст, подсказка и значок из папки кнопки."""
+    d = PushButtonData(name, name, dll, cls)
+    bdir = os.path.join(ROOT, folder.replace('/', os.sep))
+    text = _ru(os.path.join(bdir, 'bundle.yaml'), 'title')
+    tip = _ru(os.path.join(bdir, 'bundle.yaml'), 'tooltip')
+    if text:
+        d.Text = text
+    if tip:
+        d.ToolTip = tip
+    try:
+        if name == u'Align':
+            small = _load_png(os.path.join(ICONS, 'align_small.png'))
+            large = _load_png(os.path.join(ICONS, 'align_large.png'))
+            if small is None:
+                return d
+        else:
+            small, large = _icons(folder, big)
+        d.Image = small
+        d.LargeImage = large
+    except Exception as ex:
+        _log(u'%s: icon %s' % (name, ex))
+    return d
+
+
+def _move_after(panel):
+    """Переставить панель на прежнее место — сразу после «Разнести».
+
+    Иначе Revit прижимает её к краю ленты и сворачивает в выпадающий список.
+    """
+    if panel is None:
+        return
+    t = _tab()
+    if t is None:
+        return
+    try:
+        panels = t.Panels
+        idx = -1
+        i = 0
+        for p in panels:
+            title = u''
+            try:
+                title = p.Source.Title
+            except Exception:
+                pass
+            if title == ANCHOR:
+                idx = i
+                break
+            i += 1
+        if idx < 0:
+            return
+        if panels.IndexOf(panel) == idx + 1:
+            return
+        panels.Move(panels.IndexOf(panel), idx + 1)
+        pass  # перестановка — через Move: Remove в AdWindows уносит с вкладки
+        # остальные панели (21.12.2026 — вкладка XYZ осталась пустой)
+        _log(u'панель переставлена на место %d' % (idx + 1))
+    except Exception as ex:
+        _log(u'перестановка: %s' % ex)
+
+
+def _rename_native():
+    """Панель, которую pyRevit собрал сам (Annotate2) — заголовок в «Оформать»."""
+    p = _live_by_id(u'Annotate2')
+    if p is None:
+        return None
+    try:
+        if p.Source.Title != TITLE:
+            p.Source.Title = TITLE
+            _log(u'заголовок собранной pyRevit панели: %r' % p.Source.Title)
+    except Exception as ex:
+        _log(u'переименование собранной панели: %s' % ex)
+    return p
+
+
+def _expected_names():
+    """Имена кнопок панели «Оформить» — как в бандле (GROUPS)."""
+    names = []
+    for grp in GROUPS:
+        for b in grp:
+            names.append(b[0])
+    return names
+
+
+def _live_panel(app):
+    """Живая панель «Оформить» (Revit API) и имена её кнопок.
+
+    Панель родная: её создаёт сам pyRevit из бандла (XYZ.tab/Annotate2.panel).
+    Снятую с ленты панель Revit не забывает, а создать новую на вкладке
+    pyRevit нельзя («Unexpected tab») — поэтому состав панели меняется
+    только пересборкой сессии pyRevit (Reload).
+    """
+    u = _uiapp(app)
+    if u is None:
+        return None, []
+    try:
+        panels = u.GetRibbonPanels(TAB)
+    except Exception:
+        panels = []
+    for rp in panels:
+        try:
+            if rp.Name != TITLE:
+                continue
+            names = []
+            for it in rp.GetItems():
+                try:
+                    names.append(it.Name)
+                except Exception:
+                    pass
+            return rp, names
+        except Exception:
+            pass
+    return None, []
+
+
+RELOAD_STAMP = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming',
+                            'pyRevit', 'zb_panel_reload.txt')
+
+
+def _ask_reload():
+    """Попросить pyRevit пересобрать сессию (состав панели «Оформить»).
+
+    Плагин не может создать панель на вкладке pyRevit, поэтому состав
+    обновляет только сам pyRevit. Просим один раз на каждую новую версию
+    кода (смотрим на метку последнего обновления) — иначе сессия
+    пересобиралась бы сама бесконечно.
+    """
+    upd = 0.0
+    try:
+        import xyz_selfupdate
+        upd = float(open(xyz_selfupdate.STAMP_OK).read().strip() or 0)
+    except Exception:
+        upd = 0.0
+    try:
+        last = float(open(RELOAD_STAMP).read().strip() or 0)
+    except Exception:
+        last = 0.0
+    if last and last >= upd:
+        return False
+    try:
+        import io as _io
+        with _io.open(RELOAD_STAMP, 'w', encoding='utf-8') as f:
+            f.write(u'%f' % time.time())
+    except Exception:
+        pass
+    try:
+        import xyz_selfupdate
+        xyz_selfupdate.reload_pyrevit(6.0)
+        _log(u'панель устарела — прошу пересобрать сессию pyRevit')
+        return True
+    except Exception as ex:
+        _log(u'пересборку сессии не попросил: %s' % ex)
+        return False
+
+
+def ensure(uiapp, allow_reload=True):
+    """Проверить панель «Оформить»: состав, значки, подсказки, место на ленте.
+
+    Панель родная (создаёт её pyRevit из бандла), поэтому состав задаёт
+    XYZ.tab/Annotate2.panel/bundle.yaml. Если состав не совпадает с
+    ожидаемым — панель собрана из старой версии: сообщаем в лог и просим
+    пересобрать сессию pyRevit (Reload), вручную состав не меняется.
+
+    allow_reload=False — не просить пересборку (вызов по таймеру, во время
+    работы инженера перезагружать сессию нельзя).
+    """
+    _selfcheck()
+    u = _uiapp(uiapp)
+    live, names = _live_panel(uiapp)
+    expected = _expected_names()
+    if live is not None:
+        missing = [n for n in expected if n not in names]
+        extra = [n for n in names if n not in expected]
+        _move_after(_live_by_title(TITLE) or _live_by_title(NEW_NAME))
+        refresh_icons(u)
+        if missing or extra:
+            _log(u'панель «%s» устарела: нет кнопок %s, лишние %s'
+                 % (TITLE, missing, extra))
+            if allow_reload:
+                _ask_reload()
+            return -1
+        return len(expected)
+    # панели пока нет — pyRevit соберёт её сам (следующий тик всё поправит)
+    _log(u'панель «%s» пока нет на ленте' % TITLE)
+    return 0
