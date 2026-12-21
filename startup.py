@@ -66,8 +66,8 @@ _log('dir: ' + repr(_here))
 
 # ------------------------------------------------------------------
 # Самообновление плагина (db, 15.12.2026; переделано 21.12.2026).
-# Файлы получаем при загрузке. Состав ленты применит сам pyRevit
-# при следующем штатном запуске или ручном Reload.
+# При повторной загрузке XYZ в этом процессе проверяем обновления без паузы.
+# Пересборкой ленты управляет только pyRevit.
 # Настройка xyz_settings 'auto_update' = False — отключить.
 # ------------------------------------------------------------------
 try:
@@ -84,7 +84,18 @@ try:
         _log('newyear cleanup: ' + traceback.format_exc())
     sys.modules.pop('xyz_selfupdate', None)
     import xyz_selfupdate
-    _changed, _msg = xyz_selfupdate.update(_here)
+    # При обычном запуске Revit используем локальный код. AppDomain переживает
+    # смену движка IronPython при Reload. Старые версии уже оставляли таймер значка.
+    _domain = _Domain.CurrentDomain
+    _session_key = 'xyz_loaded_v1:' + os.path.normcase(_here)
+    _reload = (_domain.GetData(_session_key) is not None or
+               _domain.GetData('db_tab_icon_timer') is not None)
+    _domain.SetData(_session_key, True)
+    if _reload:
+        # force отменяет только паузу, настройка auto_update остаётся в силе.
+        _changed, _msg = xyz_selfupdate.update(_here, force=True)
+    else:
+        _changed, _msg = False, u'первый запуск, проверка обновлений при Reload'
     _log('selfupdate: %s' % _msg)
     _log('selfupdate: %s' % xyz_selfupdate.state())
     if _changed:
