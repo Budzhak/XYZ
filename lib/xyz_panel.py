@@ -91,6 +91,7 @@ GROUPS = (
 _keep = []      # держим ссылки на панель
 _checked = []   # флаг: self-check импорта движка «Сброс марок» уже делали
 _icons_state = {'done': False}   # значки проставлены (иначе перерисовываем каждый тик)
+_report_state = {'done': False}  # срез живой панели в облако — раз за сессию
 
 
 def _selfcheck():
@@ -724,6 +725,14 @@ def _ensure(uiapp, allow_reload=True):
     u = _uiapp(uiapp)
     live, names = _live_panel(uiapp)
     expected = _expected_names()
+    # срез живой панели — в облако раз за сессию: с другого ПК видно, какая
+    # панель реально собрана (21.12.2026, ПК Глаголево)
+    if not _report_state['done']:
+        _report_state['done'] = True
+        try:
+            _cloud_report(_composition(uiapp))
+        except Exception:
+            pass
     if live is not None:
         missing = [n for n in expected if n not in names]
         extra = [n for n in names if n not in expected]

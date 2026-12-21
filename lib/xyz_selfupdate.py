@@ -860,7 +860,31 @@ def clean_obsolete_panels(ext, git=None):
 # ------------------------------------------------------------------ уборка старых копий расширения
 STALE_PREFIXES = (u'xyz.extension_old', u'xyz.extension_backup',
                    u'xyz.extension_bak', u'_backup_xyz')
+STALE_NAMES = (u'ХУЙ.extension',)          # старая версия плагина (db, 21.12.2026)
 OLD_PLUGIN_MARK = u'hui_ctxpanel.py'   # модуль старой (до переименования) версии
+
+
+def _is_old_plugin_copy(path, name):
+    """Похоже на старую копию нашего же плагина: вкладка <имя>.tab + наши модули.
+
+    Чужое расширение так не выглядит: у него нет ни xyz_*.py, ни hui_*.py.
+    """
+    if not name.lower().endswith('.extension'):
+        return False
+    base = name[:-len('.extension')]
+    if base.lower() == 'xyz':
+        return False
+    if not os.path.isdir(os.path.join(path, base + '.tab')):
+        return False
+    try:
+        mods = os.listdir(os.path.join(path, 'lib'))
+    except Exception:
+        return False
+    for f in mods:
+        fl = f.lower()
+        if fl.endswith('.py') and (fl.startswith('xyz_') or fl.startswith('hui_')):
+            return True
+    return False
 
 
 def cleanup_stale_extensions(ext_dir):
@@ -882,6 +906,11 @@ def cleanup_stale_extensions(ext_dir):
         cur = os.path.basename(ext_dir).lower()
         if not os.path.isdir(parent):
             return moved
+        try:
+            _log(u'cleanup: расширения в папке Extensions: %s'
+                 % ', '.join(sorted(os.listdir(parent))))
+        except Exception:
+            pass
         for name in os.listdir(parent):
             path = os.path.join(parent, name)
             if not os.path.isdir(path):
@@ -894,8 +923,24 @@ def cleanup_stale_extensions(ext_dir):
                 if low.startswith(p):
                     stale = True
                     break
+            if not stale and low in [n.lower() for n in STALE_NAMES]:
+                stale = True
             if not stale:
-                if os.path.isfile(os.path.join(path, 'lib', OLD_PLUGIN_MARK)):
+                # старая версия плагина (до переименования в XYZ): её модули
+                # называются hui_*.py, а вкладка — не XYZ.tab
+                lib = os.path.join(path, 'lib')
+                has_old = False
+                try:
+                    for f in os.listdir(lib):
+                        fl = f.lower()
+                        if fl.endswith('.py') and fl.startswith('hui_'):
+                            has_old = True
+                            break
+                except Exception:
+                    has_old = False
+                if not has_old and os.path.isfile(os.path.join(lib, OLD_PLUGIN_MARK)):
+                    has_old = True
+                if has_old:
                     try:
                         tabs = [t for t in os.listdir(path)
                                 if t.lower().endswith('.tab')]
@@ -903,6 +948,8 @@ def cleanup_stale_extensions(ext_dir):
                         tabs = []
                     if any(t.lower() != 'xyz.tab' for t in tabs):
                         stale = True
+            if not stale and _is_old_plugin_copy(path, name):
+                stale = True
             if not stale:
                 continue
             try:
