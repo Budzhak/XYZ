@@ -252,15 +252,18 @@ def hook_view(uiapp):
         if old is not None:
             try:
                 uiapp.ViewActivated -= old
-            except Exception as ex:
-                _log(u'hook_view: старый обработчик не снят: %s' % _err(ex))
+            except Exception:
+                # после пересборки сессии старый UIApplication мёртв — снять
+                # обработчик с него нельзя, это не ошибка (21.12.2026)
+                pass
         d = _delegate()
         if d is None:
             return
         try:
             uiapp.ViewActivated += d
         except Exception as ex:
-            _log(u'hook_view: обработчик не добавлен: %s' % _err(ex))
+            _log(u'hook_view: событие смены вида не подключилось (%s) — '
+                 u'видимость 3D-кнопок по таймеру' % _err(ex))
             return
         AppDomain.CurrentDomain.SetData(VA_KEY, d)
         _keep.append(d)

@@ -91,8 +91,9 @@ try:
             sys.modules.pop(_m, None)
         # и перезагружаем сессию pyRevit — тогда новый код и новая панель
         # вступят в силу сразу, без второго нажатия Reload (задержка — чтобы
-        # лента успела собраться)
-        xyz_selfupdate.reload_pyrevit(8.0)
+        # лента успела собраться; 15 с, чтобы таймер успел убрать старые копии
+        # расширения — иначе сессия пересобиралась бы дважды подряд)
+        xyz_selfupdate.reload_pyrevit(15.0)
         _UPDATED = True
 except Exception:
     _log('selfupdate: ' + traceback.format_exc())
@@ -300,8 +301,18 @@ try:
     if xyz_settings.get('elev_marks_auto'):
         sys.modules.pop('xyz_elev_marks', None)
         import xyz_elev_marks
-        xyz_elev_marks.register(__revit__.ActiveAddInId)
-        _log('xyz_elev_marks updater registered')
+        _addin = None
+        try:
+            _addin = __revit__.ActiveAddInId
+        except Exception:
+            _addin = None
+        if _addin is None:
+            # при старте сессии ActiveAddInId бывает пустым — UpdaterId его не
+            # принимает и роняет весь блок (21.12.2026, ПК Глаголево)
+            _log('xyz_elev_marks updater: ActiveAddInId пуст — пропускаю')
+        else:
+            xyz_elev_marks.register(_addin)
+            _log('xyz_elev_marks updater registered')
     else:
         _log('xyz_elev_marks updater off (elev_marks_auto = False)')
 except Exception:
@@ -575,10 +586,17 @@ def _ensure_panel(*args):
                     _log('cleanup: убраны старые копии расширения: %s'
                          % ', '.join(_moved))
                     # убрана ЗАГРУЖЕННАЯ папка (имя оканчивается на .extension) —
-                    # её вкладка останется в ленте до пересборки сессии
+                    # её вкладка останется в ленте до пересборки сессии.
+                    # Если пересборка уже запланирована (обновление кода) — своей
+                    # не просим: сессия пересобирается один раз, а не два.
                     for _n in _moved:
                         if _n.lower().endswith('.extension'):
-                            xyz_selfupdate.reload_pyrevit(8.0)
+                            if xyz_selfupdate.reload_pending():
+                                _log('cleanup: пересборка сессии уже запланирована — '
+                                     'жду её')
+                            else:
+                                xyz_selfupdate.reload_pyrevit(8.0)
+                                _log('cleanup: прошу пересобрать сессию pyRevit')
                             break
             except Exception:
                 _log('cleanup: ' + traceback.format_exc())
