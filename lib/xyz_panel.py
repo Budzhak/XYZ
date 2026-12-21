@@ -567,7 +567,7 @@ def _hide_panel(rp):
         return False
     try:
         adw.IsVisible = False
-        _log(u'старая панель скрыта: %s' % (rp.Id or u''))
+        _log(u'старая панель скрыта: %s' % (rp.Name or u''))
         return True
     except Exception as ex:
         _log(u'скрыть панель: %s' % ex)
@@ -583,8 +583,10 @@ def _live_panel(app):
     только пересборкой сессии pyRevit (Reload).
 
     После обновления в ленте остаются ДВЕ панели с названием «Оформить»:
-    старая (из прошлого бандла) и новая (из текущего). Берём ту, что собрана
-    из текущего бандла (в её Id есть «Annotate2»), остальные прячем.
+    старая (из прошлого бандла) и новая (из текущего). Берём ту, чей состав
+    ближе к ожидаемому (GROUPS) — раньше для этого искали «Annotate2» в Id
+    панели, но у RibbonPanel в Revit 2025 свойства Id нет вовсе (21.12.2026),
+    поэтому выбор шёл по «самой полной» панели — случайно верно.
     """
     u = _uiapp(app)
     if u is None:
@@ -602,24 +604,15 @@ def _live_panel(app):
             pass
     if not same:
         return None, []
+    expected = set(_expected_names())
     current = None
+    best_score = -1
     for rp in same:
-        try:
-            if u'Annote2' in (rp.Id or u''):
-                current = rp
-                break
-        except Exception:
-            pass
-    if current is None:
-        # панели из текущего бандла нет — берём самую полную
-        best = None
-        best_n = -1
-        for rp in same:
-            n = len(_names_of(rp))
-            if n > best_n:
-                best_n = n
-                best = rp
-        current = best
+        names = set(_names_of(rp))
+        score = len(expected & names)
+        if score > best_score:
+            best_score = score
+            current = rp
     for rp in same:
         if rp is current:
             continue
@@ -667,8 +660,29 @@ def _ask_reload():
         return False
 
 
+def _adw_id(rp):
+    """Адрес панели из AdWindows (у Revit RibbonPanel в 2025 нет Id).
+
+    Revit API отдаёт только Name/Title, а идентификатор панели (в нём
+    виден и адрес бандла) лежит в AdWindows-панели.
+    """
+    adw = _adw_panel(rp)
+    if adw is None:
+        return u''
+    try:
+        return adw.Source.Id or u''
+    except Exception:
+        return u''
+
+
 def _composition(app):
-    """Подробный срез панелей «Оформить» на вкладке: id, состав, сборка."""
+    """Подробный срез панелей вкладки: состав, заголовки, адрес.
+
+    У Revit RibbonPanel нет свойства Id (21.12.2026: срез в облако был
+    пустой — 36 байт «вкладка XYZ: панелей 6», исключение глоталось), а у
+    RibbonItem нет ClassName/AssemblyName. Поэтому: адрес панели — из
+    AdWindows, кнопки — Name/ItemText из Revit API.
+    """
     lines = []
     u = _uiapp(app)
     if u is None:
@@ -681,10 +695,9 @@ def _composition(app):
     for rp in panels:
         try:
             nm = rp.Name
-            pid = rp.Id
         except Exception:
             continue
-        lines.append(u'ПАНЕЛЬ %r id=%r' % (nm, pid))
+        lines.append(u'ПАНЕЛЬ %r id=%r' % (nm, _adw_id(rp)))
         try:
             items = rp.GetItems()
         except Exception:
@@ -692,7 +705,7 @@ def _composition(app):
         for it in items:
             try:
                 lines.append(u'   - %s | %s | %s'
-                             % (it.Name, it.ClassName, it.AssemblyName))
+                             % (it.Name, it.ItemText, it.GetType().Name))
             except Exception:
                 pass
     return u'\n'.join(lines)

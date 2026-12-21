@@ -1140,34 +1140,48 @@ def update(ext_dir=None, force=False, hard=False, source=None):
         git = _find_git()
         src = (source or _forced_source() or 'auto').strip().lower()
         changed, msg = False, ''
+        # откуда РЕАЛЬНО взят код — пишем в журнал честно (21.12.2026: строка
+        # «источник кода» всегда печатала URL GitHub, даже когда код пришёл
+        # из облака, — по логу нельзя было доказать, что обновление идёт
+        # через GitHub).
+        used = u''
         if src == 'cloud':
             changed, msg = _cloud_update(ext_dir)
+            used = u'облако Yandex.Disk (принудительно)'
         elif src == 'zip':
             changed, msg = _zip_update(ext_dir)
+            used = u'GitHub (ZIP-архив main)'
         elif src == 'git' and git and os.path.isdir(os.path.join(ext_dir, '.git')):
             changed, msg = _git_update(ext_dir, git, hard=hard)
+            used = u'GitHub (git)'
         elif os.path.isdir(os.path.join(ext_dir, '.git')):
             if hard:
                 # кнопка «Обновить плагин» — полный сброс на свою ветку
                 if git:
                     changed, msg = _git_update(ext_dir, git, hard=True)
+                    used = u'GitHub (git, полный сброс)'
                 else:
                     changed, msg = _cloud_update(ext_dir)
+                    used = u'облако Yandex.Disk (git.exe не найден)'
             else:
                 # главный путь — штатный механизм pyRevit (LibGit2Sharp)
                 changed, msg = _pyrevit_update(ext_dir)
+                used = u'GitHub (git, штатный механизм pyRevit)'
                 if (not changed) and _pyrevit_failed(msg):
                     # штатный путь не сработал — добираем своим git.exe,
-                    # облачной копией, архивом GitHub
+                    # архивом GitHub, облачной копией
                     if git:
                         c2, m2 = _git_update(ext_dir, git, hard=False)
+                        used = u'GitHub (git, запасной путь)'
                     else:
                         c2, m2 = (False, '')
                     if not c2:
                         c2, m2 = _zip_update(ext_dir)
+                        used = u'GitHub (ZIP-архив main, запасной путь)'
                     if not c2 and not _is_current(m2):
                         # облако — запасной путь, только если GitHub не ответил
                         c2, m2 = _cloud_fallback(ext_dir)
+                        used = u'облако Yandex.Disk (запасной путь, GitHub не ответил)'
                     if c2:
                         changed, msg = True, m2
                     else:
@@ -1178,16 +1192,20 @@ def update(ext_dir=None, force=False, hard=False, source=None):
             # сети нет (db, 21.12.2026: «договорились, что выгрузка идёт через GitHub»).
             if _zip_available(ext_dir):
                 changed, msg = _zip_update(ext_dir)
+                used = u'GitHub (ZIP-архив main)'
                 if not changed and not _is_current(msg):
                     c2, m2 = _cloud_fallback(ext_dir)
                     if c2:
                         changed, msg = True, m2
+                        used = u'облако Yandex.Disk (запасной путь, GitHub не ответил)'
                     else:
                         msg = '%s; %s' % (msg, m2)
             elif os.path.isdir(CLOUD_EXT):
                 changed, msg = _cloud_update(ext_dir)
+                used = u'облако Yandex.Disk (GitHub недоступен)'
             else:
                 changed, msg = _zip_update(ext_dir)
+                used = u'GitHub (ZIP-архив main)'
         # осиротевшие папки панелей — убрать в любом случае
         removed = clean_obsolete_panels(ext_dir, git)
         if removed and not changed:
@@ -1195,7 +1213,8 @@ def update(ext_dir=None, force=False, hard=False, source=None):
         _stamp(bool(changed))
         _log('%s%s' % ('обновлено: ' if changed else 'без изменений: ', msg))
         _log('версия на диске: %s' % version(ext_dir))
-        _log('источник кода: %s' % _repo_url(ext_dir))
+        _log('источник кода: %s' % (used or u'неизвестно'))
+        _log('репозиторий: %s' % _repo_url(ext_dir))
         _log('облако: метка %s, применена %s' % (_cloud_marker() or '?',
                                                  _read(LOCAL_CLOUD_STAMP) or '?'))
         return changed, msg
@@ -1206,7 +1225,11 @@ def update(ext_dir=None, force=False, hard=False, source=None):
 
 
 def version(ext_dir=None):
-    """Текущая версия плагина (короткий коммит или «без git»)."""
+    """Текущая версия плагина (короткий коммит или «без git»).
+
+    На ПК без git (папка расширения скопирована, а не клонирована) версия
+    берётся из zb_version.txt — туда пишется коммит, скачанный с GitHub.
+    """
     try:
         if ext_dir is None:
             ext_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1219,6 +1242,10 @@ def version(ext_dir=None):
             code, out = _run([git, 'rev-parse', '--short', 'HEAD'], cwd=ext_dir, timeout=10)
             if code == 0 and out:
                 return out.strip().splitlines()[-1].strip()
+        # папка не под git — версия из файла метки (пишется при обновлении)
+        sha = (_read(VERSION_FILE) or u'').strip()
+        if sha:
+            return sha[:7]
         return 'без git'
     except Exception:
         return '?'
