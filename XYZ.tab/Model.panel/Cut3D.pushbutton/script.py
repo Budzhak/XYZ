@@ -2,7 +2,7 @@
 """Подрезать 3D: рамка 3D-вида сверху и снизу — по уровням со смещением, как «Секущий диапазон» плана.
 
 Окно: 3D-виды (активный и выбранные в диспетчере — отмечены), «Верх» и «Низ» — уровень + смещение, мм.
-Границы в плане: как сейчас у рамки вида; если рамки нет или стоит галочка «по модели» — по габариту
+Границы в плане: как сейчас у рамки вида; если рамки нет или явно применили «по модели» — по габариту
 элементов вида. Повёрнутая рамка поддерживается (поворот вокруг вертикали).
 «⤓ Указать» у «Верха» и «Низа» — щёлкнуть по плоскости (грань элемента, в т. ч. в связи): рамка сразу
 подрезается по этой отметке, уровень и смещение подставляются в окно — дальше можно поправить числом.
@@ -29,6 +29,10 @@ try:
 except Exception:
     xyz_settings = None
     CFG = {}
+
+
+# Старый флаг мог остаться включённым после другой операции или проекта.
+CFG.pop('by_model', None)
 
 
 def save_cfg():
@@ -108,18 +112,27 @@ def model_extents(view):
     return lo(x0), lo(y0), hi(x1), hi(y1)
 
 
-def apply_view(view, z_bot, z_top, by_model):
-    """z — отметки в координатах модели (футы). Возвращает текст о результате."""
+def apply_view(view, z_bot, z_top, by_model=False, picked=None):
+    """При указании плоскости меняем одну грань собственной рамки каждого вида."""
     box = view.GetSectionBox() if view.IsSectionBoxActive else None
-    if box is not None and not by_model:
+    if box is not None:
         t = box.Transform
         if abs(t.BasisZ.Z - 1.0) > 1e-6:
             return u'%s: рамка наклонена — не трогаю' % vname(view)
         mn, mx = box.Min, box.Max
-        nb = DB.BoundingBoxXYZ()
-        nb.Transform = t
-        nb.Min = DB.XYZ(mn.X, mn.Y, z_bot - t.Origin.Z)
-        nb.Max = DB.XYZ(mx.X, mx.Y, z_top - t.Origin.Z)
+        if picked == 'top':
+            z_bot = mn.Z + t.Origin.Z
+        elif picked == 'bot':
+            z_top = mx.Z + t.Origin.Z
+    if z_top - z_bot < 10 * MM:
+        return u'%s: высота рамки должна быть не менее 10 мм' % vname(view)
+
+    if box is not None and (picked or not by_model):
+        nb = box
+        if picked != 'top':
+            nb.Min = DB.XYZ(mn.X, mn.Y, z_bot - t.Origin.Z)
+        if picked != 'bot':
+            nb.Max = DB.XYZ(mx.X, mx.Y, z_top - t.Origin.Z)
     else:
         ext = model_extents(view)
         if ext is None:
@@ -128,7 +141,8 @@ def apply_view(view, z_bot, z_top, by_model):
         nb = DB.BoundingBoxXYZ()
         nb.Min = DB.XYZ(ext[0] - pad, ext[1] - pad, z_bot)
         nb.Max = DB.XYZ(ext[2] + pad, ext[3] + pad, z_top)
-    view.IsSectionBoxActive = True
+    if box is None:
+        view.IsSectionBoxActive = True
     view.SetSectionBox(nb)
     return None
 
@@ -177,17 +191,14 @@ def do_pick(side):
     l, off = level_off(z)
     CFG[side + '_lvl'] = vname(l)
     CFG[side + '_off'] = off
-    zt, zb = z_cfg('top', len(LEVELS) - 1), z_cfg('bot', 0)
-    if zt - zb < 10 * MM:
-        save_cfg()
-        LAST_MSG[0] = (u'Указано %s: %s %s мм — но верх получается не выше низа. Поправьте второе значение и «Применить».'
-                       % (u'верх' if side == 'top' else u'низ', vname(l), fmt(off)), True)
-        return
+    # Для вида без рамки вторую отметку берём из формы. Сам щелчок не округляем.
+    zt = z if side == 'top' else z_cfg('top', len(LEVELS) - 1)
+    zb = z if side == 'bot' else z_cfg('bot', 0)
     views = [v for v in VIEWS if v.Id.IntegerValue in PRESEL]
     msgs = []
     with revit.Transaction(u'Подрезать 3D по плоскости'):
         for v in views:
-            m = apply_view(v, zb, zt, bool(CFG.get('by_model', False)))
+            m = apply_view(v, zb, zt, picked=side)
             if m:
                 msgs.append(m)
     save_cfg()
@@ -242,8 +253,8 @@ XAML = u'''
           <TextBox x:Name="tbBot" Grid.Row="1" Grid.Column="3" Margin="0,3" ToolTip="мм; ↑/↓ — ±100, PgUp/PgDn — ±500"/>
           <Button x:Name="btnPickBot" Content="⤓ Указать" Grid.Row="1" Grid.Column="4" Margin="6,3,0,3" Padding="8,2" ToolTip="Щёлкнуть по плоскости в модели — низ рамки встанет на её отметку"/>
           <CheckBox x:Name="chkModel" Grid.Row="2" Grid.ColumnSpan="5" Margin="0,8,0,0"
-                    Content="Границы в плане — по модели (иначе — как сейчас у рамки вида)"
-                    ToolTip="Вид без рамки всегда подрезается по габариту элементов вида + 300 мм"/>
+                    Content="Границы в плане по модели — только при «Применить»"
+                    ToolTip="«Указать» меняет только одну грань активной рамки. Если рамки нет, границы в плане берутся по модели + 300 мм."/>
         </Grid>
       </GroupBox>
     </Grid>
@@ -281,8 +292,8 @@ class CutWindow(forms.WPFWindow):
         self.set_level(self.cbBot, CFG.get('bot_lvl'), 0)
         self.tbTop.Text = fmt(float(CFG.get('top_off', 0)))
         self.tbBot.Text = fmt(float(CFG.get('bot_off', 0)))
-        self.chkModel.IsChecked = bool(CFG.get('by_model', False))
-        if 'top_lvl' not in CFG:
+        self.chkModel.IsChecked = False
+        if LAST_MSG[0] is None or (not LAST_MSG[0][1] and len(self.checked()) == 1):
             self.read_view(quiet=True)
         self.tbFind.TextChanged += self.on_find
         self.btnAll.Click += lambda s, e: self.check_all(True)
@@ -385,7 +396,8 @@ class CutWindow(forms.WPFWindow):
                 if m:
                     msgs.append(m)
         CFG.update(top_lvl=vname(LEVELS[self.cbTop.SelectedIndex]), bot_lvl=vname(LEVELS[self.cbBot.SelectedIndex]),
-                   top_off=num(self.tbTop), bot_off=num(self.tbBot), by_model=by_model)
+                   top_off=num(self.tbTop), bot_off=num(self.tbBot))
+        self.chkModel.IsChecked = False
         save_cfg()
         for cb in self.boxes:
             cb.Content = vname(cb.Tag) + (u'' if cb.Tag.IsSectionBoxActive else u'   · без рамки')
@@ -407,7 +419,6 @@ class CutWindow(forms.WPFWindow):
                 CFG[k + '_lvl'] = vname(LEVELS[cb.SelectedIndex])
             if num(tb) is not None:
                 CFG[k + '_off'] = num(tb)
-        CFG['by_model'] = bool(self.chkModel.IsChecked)
         self.pick_req = side
         self.Close()
 
