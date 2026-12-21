@@ -857,6 +857,70 @@ def clean_obsolete_panels(ext, git=None):
     return removed
 
 
+# ------------------------------------------------------------------ уборка старых копий расширения
+STALE_PREFIXES = (u'xyz.extension_old', u'xyz.extension_backup',
+                   u'xyz.extension_bak', u'_backup_xyz')
+OLD_PLUGIN_MARK = u'hui_ctxpanel.py'   # модуль старой (до переименования) версии
+
+
+def cleanup_stale_extensions(ext_dir):
+    """Убрать из папки Extensions старые копии плагина — в бэкап ВНЕ Extensions.
+
+    На ПК Глаголево рядом с XYZ.extension лежит старая папка «ХУЙ.extension»
+    (панели «Залупу», «ХОЧУ», «XXL», вкладка Id «ХУЙ») — из-за неё в ленте
+    оставалась старая раскладка панели «Оформить». db 21.12.2026: убрать в бэкап.
+
+    Старая версия опознаётся по ASCII-признакам (без кириллицы в коде):
+    имя папки начинается с XYZ.extension_old / XYZ.extension_backup / _backup_XYZ,
+    либо внутри есть модули hui_*.py и вкладка не XYZ.tab.
+    Возвращает список убранных папок.
+    """
+    moved = []
+    try:
+        ext_dir = os.path.abspath(ext_dir)
+        parent = os.path.dirname(ext_dir)
+        cur = os.path.basename(ext_dir).lower()
+        if not os.path.isdir(parent):
+            return moved
+        for name in os.listdir(parent):
+            path = os.path.join(parent, name)
+            if not os.path.isdir(path):
+                continue
+            low = name.lower()
+            if low == cur:
+                continue
+            stale = False
+            for p in STALE_PREFIXES:
+                if low.startswith(p):
+                    stale = True
+                    break
+            if not stale:
+                if os.path.isfile(os.path.join(path, 'lib', OLD_PLUGIN_MARK)):
+                    try:
+                        tabs = [t for t in os.listdir(path)
+                                if t.lower().endswith('.tab')]
+                    except Exception:
+                        tabs = []
+                    if any(t.lower() != 'xyz.tab' for t in tabs):
+                        stale = True
+            if not stale:
+                continue
+            try:
+                if not os.path.isdir(BACKUP):
+                    os.makedirs(BACKUP)
+                stamp = time.strftime(u'%Y-%m-%d_%H-%M-%S')
+                dest = os.path.join(BACKUP, u'%s_%s' % (name, stamp))
+                shutil.move(path, dest)
+                moved.append(name)
+                _log(u'cleanup: убрана старая копия расширения: %s -> %s'
+                     % (name, dest))
+            except Exception as ex:
+                _log(u'cleanup: не убрать %s: %s' % (name, ex))
+    except Exception as ex:
+        _log(u'cleanup: ' + repr(ex))
+    return moved
+
+
 # ------------------------------------------------------------------ pyRevit API
 def _pyrevit_repo(ext_dir):
     """Репозиторий расширения глазами pyRevit (LibGit2Sharp — git.exe не нужен)."""
