@@ -21,7 +21,7 @@
 
 </div>
 
-![Вкладка XYZ в Revit. Все 46 команд на семи панелях](docs/img/ribbon_ru.png)
+![Вкладка XYZ в Revit. Все 46 команд на семи панелях](docs/img/ribbon-ru-f6952256.png)
 
 > **EN:** pyRevit extension with MEP tools for Revit (tags, schematics, plenum families, ESKD sketches, schedules, sheet export). Russian and English UI. → [English version](README_en.md)
 
