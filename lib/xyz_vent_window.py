@@ -133,7 +133,7 @@ XAML = u'''
             <StackPanel x:Name="portGrid"/>
           </StackPanel>
         </GroupBox>
-        <ComboBox x:Name="cbInst" ToolTip="Ряд для редактирования корпуса и секций"/>
+        <ComboBox x:Name="cbInst" ToolTip="Выберите воздушный поток. Порядок секций — от входа к выходу."/>
         <Grid x:Name="hxPanel" Margin="0,3,0,3">
           <Grid.ColumnDefinitions><ColumnDefinition Width="145"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <TextBlock Text="Рекуператор ПВУ" VerticalAlignment="Center"/>
@@ -316,7 +316,7 @@ class VentUstWindow(forms.WPFWindow):
         self.drag = None
         self.sec_rows = []
         for it in VU.INSTALL_TYPES+[u'Приточно-вытяжная']:self.cbMode.Items.Add(it)
-        for it in (u'Приток · нижний ряд',u'Вытяжка · верхний ряд'):self.cbInst.Items.Add(it)
+        for it in (u'Приток',u'Вытяжка'):self.cbInst.Items.Add(it)
         for it in VU.BODY_TYPES:self.cbBody.Items.Add(it)
         for it in VU.TEMPLATES:self.cbTmpl.Items.Add(it[0])
         for item in VU.HX_KINDS:self.cbHX.Items.Add(item)
@@ -522,7 +522,7 @@ class VentUstWindow(forms.WPFWindow):
             for field,value in zip(self.edge_fields(),VU.frame_offsets(base)):field.Text=VU.fmt(value)
             self.tbProfile.Text=VU.fmt(base['frame_profile'])
             self.tbFrameH.Text=VU.fmt(base['frame_h'])
-            self.tbFrameD.Text=VU.fmt(VU.frame_dims(base)[0])
+            self.tbFrameD.Text=VU.fmt(VU.frame_dims(self.base_row())[0])
             self.tbFrameW.Text=VU.fmt(VU.frame_dims(base)[1])
             self.show_frame()
             self.lblD.Text=u'Длина (Д) — вручную' if c.get('D_manual') else u'Длина (Д) — расчёт'
@@ -565,7 +565,7 @@ class VentUstWindow(forms.WPFWindow):
                 base['frame_inset']=VU.num(self.tbInset.Text)
             else:
                 base['frame_edges']=tuple(VU.num(t.Text) for t in self.edge_fields())
-                base['frame_D'],base['frame_W']=VU.frame_dims(base)[:2]
+                base['frame_D'],base['frame_W']=VU.frame_dims(self.base_row())[:2]
             self.show_frame()
         for (row,key),(line,side,tw,th,cb,title) in self.controls.items():
             track=self.rows()[row]
@@ -601,6 +601,21 @@ class VentUstWindow(forms.WPFWindow):
         self.record()
         self.svLeft.ScrollToTop()
 
+    def crossed(self):
+        return self.mode==2 and VU.plate_pair(*self.rows())
+
+    def base_row(self):
+        return VU.physical_rows(self.pair())[0] if self.crossed() else self.rows()[0]
+
+    def pipe_cfg(self):
+        # Геометрия штуцеров зависит от высоты яруса выбранной секции.
+        if self.crossed():
+            pair=self.pair()
+            target=(VU.INSTALL_TYPES.index(self.cfg['inst']),self.sel)
+            for track in VU.physical_rows(pair):
+                if target in track['_sources']:return dict(self.cfg,H=track['H'])
+        return self.cfg
+
     def build_ports(self):
         from System.Windows.Controls import TextBox,ComboBox
         self.controls={}
@@ -609,7 +624,7 @@ class VentUstWindow(forms.WPFWindow):
             name=u'Приток' if track['inst']==VU.INSTALL_TYPES[0] else u'Вытяжка'
             if self.mode==2:
                 title=TextBlock()
-                title.Text=name
+                title.Text=name+(u'   ·   вход вверху, выход внизу' if self.crossed() else u'')
                 title.Foreground=brush(39,112,127) if not row else brush(146,93,30)
                 title.Margin=Thickness(0,3,0,1)
                 self.portGrid.Children.Add(title)
@@ -624,7 +639,10 @@ class VentUstWindow(forms.WPFWindow):
                 t.VerticalAlignment=VerticalAlignment.Center
                 t.Margin=Thickness(3,0,0,0)
                 data=track['conn'][key]
-                for it in VU.CONN_SIDES[:2 if self.mode==2 and row==0 else 3]:side.Items.Add(it)
+                allow_top=self.mode!=2 or (key=='inlet' if self.crossed() else row==1)
+                for it in VU.CONN_SIDES[:3 if allow_top else 2]:side.Items.Add(it)
+                if not allow_top and VU.side_of(track['conn'],key)==VU.CONN_SIDES[2]:
+                    data['side']=VU.CONN_SIDES[int((VU.direction(track)>0)==(key=='outlet'))]
                 side.SelectedItem=VU.side_of(track['conn'],key)
                 for it in VU.ENDS:cb.Items.Add(it)
                 cb.SelectedIndex=data['kind']
@@ -739,7 +757,7 @@ class VentUstWindow(forms.WPFWindow):
         busy=self.busy
         self.busy=True
         try:
-            d,w,h,r=VU.frame_dims(base)
+            d,w,h,r=VU.frame_dims(self.base_row())
             for t,value in ((self.tbFrameD,d),(self.tbFrameW,w)):
                 if auto or t!=getattr(self,'editing_dimension',None):
                     if t.Text!=VU.fmt(value):t.Text=VU.fmt(value)
@@ -823,7 +841,7 @@ class VentUstWindow(forms.WPFWindow):
             if not base['frame_auto'] and sender in (self.tbFrameD,self.tbFrameW):
                 length=sender==self.tbFrameD
                 fields=self.edge_fields()[:2] if length else self.edge_fields()[2:]
-                gap=(base['D' if length else 'W']-VU.num(sender.Text))/2.
+                gap=(self.base_row()['D' if length else 'W']-VU.num(sender.Text))/2.
                 self.busy=True
                 try:
                     for field in fields:field.Text=VU.fmt(gap)
@@ -928,11 +946,20 @@ class VentUstWindow(forms.WPFWindow):
             self.cbSecType.IsEnabled=self.tbSecQty.IsEnabled=not rc
             self.btnSecAdd.IsEnabled=not rc
         finally:self.busy=busy
-        self.gbBody.Header=u'Корпус  ·  '+label+u', мм'
+        if self.mode==2:
+            tier=u'нижний' if self.cbInst.SelectedIndex==0 else u'верхний'
+            self.gbBody.Header=u'Корпус  ·  '+tier+u' ярус, мм'
+            if self.crossed() and secs:
+                hx_idx=next(j for j,s in enumerate(secs) if s['type']==VU.HX)
+                tier=u'оба яруса' if secs[sel]['type'] in (VU.HX,VU.RC) else (u'верхний ярус' if sel<hx_idx else u'нижний ярус')
+                self.gbSec.Header+=u'  ·  '+tier
+        else:self.gbBody.Header=u'Корпус  ·  '+label+u', мм'
         self.btnUp.IsEnabled = sel>0
         self.btnDown.IsEnabled = sel+1<len(secs)
         if edit:self.load_editor()
         self.refresh_pipes(edit)
+        if self.mode==2:
+            self.lblD.Text=u'Длина по потоку, мм' if self.crossed() else (u'Длина (Д) — вручную' if self.cfg.get('D_manual') else u'Длина (Д) — расчёт')
 
     def refresh_pipes(self,rebuild=False):
         from System.Windows.Controls import TextBox,ComboBox
@@ -957,7 +984,7 @@ class VentUstWindow(forms.WPFWindow):
                    u'Увлажнитель':u'Вход и дренаж симметричны по высоте.'}
             self.pipeHint.Text=(hints[sec['type']],u'X — от левого края на виде спереди, Z — от низа до оси.',
                                 u'Трубные соединители этой секции отключены.')[mode]
-            items=VU.pipe_layout(self.cfg,self.sel) if mode!=2 else []
+            items=VU.pipe_layout(self.pipe_cfg(),self.sel) if mode!=2 else []
             if rebuild or set(self.pipe_fields)!=set(p['role'] for p in items):
                 self.pipeGrid.Children.Clear()
                 self.pipe_fields={}
@@ -1033,7 +1060,7 @@ class VentUstWindow(forms.WPFWindow):
         self.record()
         sec=self.cfg['sections'][self.sel]
         if sender.SelectedIndex==1:
-            for p in VU.pipe_layout(self.cfg,self.sel):
+            for p in VU.pipe_layout(self.pipe_cfg(),self.sel):
                 data=sec.setdefault('pipes',{}).setdefault(p['role'],{})
                 for k in ('y','z'):data.setdefault(k,p[k])
         sec['pipe_mode']=sender.SelectedIndex
@@ -1204,7 +1231,7 @@ class VentUstWindow(forms.WPFWindow):
         else:
             self.tbStatus.Foreground = C_OK
             sizes=u'Корпус  %s × %s × %s мм'%tuple(VU.fmt(pair[k]) for k in ('D','W','H'))
-            lines.append(sizes+(u'   ·   '+VU.frame_report(self.rows()[0]) if self.mode==2 else u'   ·   '+VU.frame_report(c)))
+            lines.append(sizes+(u'   ·   '+VU.frame_report(self.base_row()) if self.mode==2 else u'   ·   '+VU.frame_report(c)))
         if warns:
             lines.extend(warns)
         self.tbStatus.Text = u'\n'.join(lines)
@@ -1237,7 +1264,7 @@ class VentUstWindow(forms.WPFWindow):
         else:self.tbChoice.Text=u'%02d   %s   ·   %s мм   ·   %s шт.'%(sel+1,VU.section_label(sec),VU.fmt(sec['len']),sec['qty'])
         def dim(p):return VU.fmt(p['w'])+u' × '+VU.fmt(p['h'])
         rows=VU.layout(pair) if paired else [(c,0.,0.)]
-        self.tbView.Text=u'    |    '.join(u'%s    %s → %s мм'%(q['inst'],dim(q['conn']['inlet']),dim(q['conn']['outlet'])) for q,dy,dz in rows)
+        self.tbView.Text=u'    |    '.join(u'%s    %s → %s мм'%(q['inst'],dim(q['conn']['inlet']),dim(q['conn']['outlet'])) for q in self.rows())
         parts,_=VU.pair_solids(pair) if paired else VU.solids_plan(c)
         faces=[]
         nozzles=[]
@@ -1254,12 +1281,14 @@ class VentUstWindow(forms.WPFWindow):
                     start,end=part['c'],VU.offset(part['c'],part['n'],part['d'])
                     def ring(c):
                         return [self.project((c[0],c[1]+r*math.cos(j*math.pi/12.),c[2]+r*math.sin(j*math.pi/12.))) for j in range(24)]
-                    nozzles.append((self.project(end)[2],ring(start),ring(end),part,row))
+                    nozzles.append((self.project(end)[2],ring(start),ring(end),part,part.get('flow',row)))
                 continue
-            hit=(part['end_key'],row) if 'end_key' in part else None
+            hit=(part['end_key'],part.get('flow',row)) if 'end_key' in part else None
             if role=='end' and part['n'][1]:
                 track=rows[row][0]
-                hit=(0 if part['n'][1]*VU.direction(track)<0 else len(track['sections'])-1,row)
+                ix=0 if part['n'][1]*VU.direction(track)<0 else len(track['sections'])-1
+                flow,idx=VU.section_source(track,ix,row)
+                hit=(idx,flow)
             if role=='end' and part['n'][2]:continue
             if role in ('blade','body','fabric','divider') and not part.get('holes'):continue
             # Продольные балки закрывают концы внутренних перемычек.
@@ -1285,14 +1314,15 @@ class VentUstWindow(forms.WPFWindow):
             W,H,D=track['W'],track['H'],track['D']
             for i,(sec,y0,y1) in enumerate(VU.section_spans(track)):
                 mid=(y1+y0)/2.+dy
-                role='body' if row==0 else 'return'
+                flow,idx=VU.section_source(track,i,row)
+                role='body' if flow==0 else 'return'
                 if sec['type']==VU.HX:role='hx'
                 if sec['type']==VU.RC:role='rc'
                 front=self.project((1,0,0))[2]
                 if abs(front)>.001:
                     o=((1 if front<0 else -1)*W/2.,mid,z)
                     q=rect(o,(0,1,0),(0,0,1),y1-y0,H)
-                    faces.append((self.project(o)[2],q,role,(i,row),abs(front)))
+                    faces.append((self.project(o)[2],q,role,(idx,flow),abs(front)))
                     if track.get('case_profile'):
                         l,r,b,t=VU.panel_bounds(track,i,y0,y1,False,paired)
                         panels[id(q)]=rect((o[0],mid,z+(b+t)/2.),(0,1,0),(0,0,1),r-l,t-b)
@@ -1300,7 +1330,7 @@ class VentUstWindow(forms.WPFWindow):
                 o=(0,mid,z+(1 if look<0 else -1)*H/2.)
                 if abs(look)>.001:
                     q=rect(o,(0,1,0),(1,0,0),y1-y0,W)
-                    faces.append((self.project(o)[2],q,role,(i,row),abs(look)))
+                    faces.append((self.project(o)[2],q,role,(idx,flow),abs(look)))
                     if look<0 and track.get('case_profile'):
                         l,r,b,t=VU.panel_bounds(track,i,y0,y1,True)
                         panels[id(q)]=rect(o,(0,1,0),(1,0,0),r-l,t-b)
@@ -1383,6 +1413,12 @@ class VentUstWindow(forms.WPFWindow):
             if abs(self.project((0,1,0))[0])<.12:arrow=u''
             i=VU.INSTALL_TYPES.index(track['inst'])
             label=u'%s  %s   ·   %s мм   ·   %d секц.'%((u'Приток',u'Вытяжка')[i],arrow,VU.fmt(track['D']),len(track['sections']))
+            if paired and pair.get('crossed'):
+                name=u'Верхний ярус' if i else u'Нижний ярус'
+                ends=(u'Вход притока',u'Вход вытяжки') if i else (u'Выход вытяжки',u'Выход притока')
+                if VU.direction(track)*self.project((0,1,0))[0]<0:ends=ends[::-1]
+                route=(u'%s  →  ◇  ←  %s' if i else u'%s  ←  ◇  →  %s')%ends
+                label=u'%s   ·   %s мм     %s'%(name,VU.fmt(track['D']),route)
             if not paired:
                 total=track['D']+sum(p['depth'] for p in VU.ports(track) if p['n'][1])
                 self.label(u'Длина с узлами  %s мм'%VU.fmt(total),18,height-70,C_TXT,14)
