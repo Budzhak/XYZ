@@ -449,6 +449,44 @@ def _zip_url(ext):
     return url + '/archive/refs/heads/main.zip'
 
 
+def _zip_available(ext):
+    """Известен ли адрес архива GitHub (основной транспорт обновлений)."""
+    try:
+        return bool(_zip_url(ext)) and 'github.com' in _repo_url(ext).lower()
+    except Exception:
+        return False
+
+
+def _is_current(msg):
+    """Сообщение значит «код уже актуальен», а не «источник недоступен».
+
+    Облако — только ЗАПАСНОЙ путь. Если GitHub ответил «уже актуально»,
+    облачная (более старая) копия не должна откатывать код назад
+    (db, 21.12.2026: «договорились, что выгрузка идёт через GitHub»).
+    """
+    if not msg:
+        return False
+    m = msg.lower()
+    return u'уже актуально' in m or u'совпадают' in m
+
+
+def _cloud_fallback(ext):
+    """Запасной путь — облачная копия. Вызывается, когда GitHub недоступен.
+
+    Не откатываем код назад: если облако уже применено (метка совпадает) —
+    нового там ничего нет.
+    """
+    if not os.path.isdir(CLOUD_EXT):
+        return False, u'облачной копии нет'
+    try:
+        mark = _cloud_marker()
+        if mark and mark == _read(LOCAL_CLOUD_STAMP):
+            return False, u'облако: метка %s уже применена' % mark[:7]
+    except Exception:
+        pass
+    return _cloud_update(ext)
+
+
 def _zip_stamp(url, timeout=TIMEOUT):
     """Отпечаток архива на GitHub — чтобы понять, что он изменился, ничего не качая.
 
@@ -1044,13 +1082,18 @@ def _pyrevit_update(ext_dir):
 def update(ext_dir=None, force=False, hard=False, source=None):
     """Обновить расширение. Возвращает (обновилось, сообщение).
 
-    Источник кода выбирается по ситуации:
+    Источник кода — GITHUB (db, 21.12.2026: «договорились, что выгрузка
+    идёт через GitHub»). Облако на Yandex.Disk — запасной путь, когда GitHub
+    недоступен, и место бэкапа локального кода инженера.
+
       * папка расширения — git-клон (ПК Береста): штатный механизм pyRevit
         (LibGit2Sharp, git.exe не нужен); запасные пути — свой git.exe,
-        затем облачная копия, затем архив GitHub;
-      * папка НЕ под git (ПК Глаголево): облачная копия на Yandex.Disk —
-        работает без сети и без прав на репозиторий; архив GitHub — только
-        если облака нет (он затирает локальный код инженера).
+        затем архив GitHub, затем облачная копия;
+      * папка НЕ под git (ПК Глаголево): архив GitHub (ветка main);
+        облачная копия — только если GitHub не отвечает.
+
+    Облако никогда не откатывает код, уже взятый с GitHub: откат возможен
+    только когда GitHub недоступен и в облаке есть что-то новое.
 
     Источник можно задать принудительно: аргументом source='cloud'|'zip'|'git'
     или файлом %APPDATA%\\pyRevit\\zb_source.txt — для проверки пути.
@@ -1090,22 +1133,31 @@ def update(ext_dir=None, force=False, hard=False, source=None):
                         c2, m2 = _git_update(ext_dir, git, hard=False)
                     else:
                         c2, m2 = (False, '')
-                    if not c2 and os.path.isdir(CLOUD_EXT):
-                        c2, m2 = _cloud_update(ext_dir)
                     if not c2:
                         c2, m2 = _zip_update(ext_dir)
+                    if not c2 and not _is_current(m2):
+                        # облако — запасной путь, только если GitHub не ответил
+                        c2, m2 = _cloud_fallback(ext_dir)
                     if c2:
                         changed, msg = True, m2
                     else:
                         msg = '%s; запасной путь: %s' % (msg, m2)
         else:
-            # папку ставили не через git (скопировали/распаковали) — обновляем
-            # из облачной копии: без сети и без прав на репозиторий
-            if os.path.isdir(CLOUD_EXT):
+            # папку ставили не через git (скопировали/распаковали) — забираем код
+            # с GITHUB (ZIP-архив ветки main). Облако — только запасной путь, когда
+            # сети нет (db, 21.12.2026: «договорились, что выгрузка идёт через GitHub»).
+            if _zip_available(ext_dir):
+                changed, msg = _zip_update(ext_dir)
+                if not changed and not _is_current(msg):
+                    c2, m2 = _cloud_fallback(ext_dir)
+                    if c2:
+                        changed, msg = True, m2
+                    else:
+                        msg = '%s; %s' % (msg, m2)
+            elif os.path.isdir(CLOUD_EXT):
                 changed, msg = _cloud_update(ext_dir)
             else:
                 changed, msg = _zip_update(ext_dir)
-                msg = 'облачной копии нет; ' + msg
         # осиротевшие папки панелей — убрать в любом случае
         removed = clean_obsolete_panels(ext_dir, git)
         if removed and not changed:
@@ -1152,6 +1204,18 @@ def state():
     return u'auto_update=%s, пауза=%d с, версия=%s' % (val, MIN_INTERVAL, version())
 
 
+_reload_state = {'pending': False}   # пересборка сессии уже запланирована
+
+
+def reload_pending():
+    """Запланирована ли уже пересборка сессии pyRevit.
+
+    Чтобы не пересобирать сессию дважды подряд (инженер работает — лента
+    прыгает, 21.12.2026): если пересборка уже в очереди, новую не просим.
+    """
+    return bool(_reload_state.get('pending'))
+
+
 def reload_pyrevit(delay_s=6.0):
     """Перезагрузить сессию pyRevit (как кнопка Reload) — с небольшой задержкой,
     чтобы текущая загрузка успела завершиться.
@@ -1179,11 +1243,13 @@ def reload_pyrevit(delay_s=6.0):
             timer = DispatcherTimer()
             timer.Interval = TimeSpan.FromSeconds(delay_s)
         state = {'done': False}
+        _reload_state['pending'] = True
 
         def _do(*args):
             if state['done']:
                 return
             state['done'] = True
+            _reload_state['pending'] = False
             try:
                 timer.Stop()
             except Exception:
@@ -1216,5 +1282,8 @@ def reload_pyrevit(delay_s=6.0):
         _log('reload: запланирован через %.1f с' % delay_s)
         return True
     except Exception:
+        # таймер не запустился — снимаем флаг, иначе пересборку сессии
+        # никто не закажет (cleanup будет ждать её вечно)
+        _reload_state['pending'] = False
         _log('reload: ' + traceback.format_exc())
         return False

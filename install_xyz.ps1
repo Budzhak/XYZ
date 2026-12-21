@@ -3,12 +3,12 @@
     Установка / обновление плагина XYZ (pyRevit) — одним запуском.
 
     Источник кода (выбирается сам):
-      1) ОБЛАЧНАЯ КОПИЯ на Yandex.Disk — общая папка на обоих ПК:
+      1) GITHUB — основной путь (db, 21.12.2026: «договорились, что выгрузка
+         идёт через GitHub»): git-клон, а если git не найден — ZIP-архив
+         ветки main (https://github.com/Budzhak/XYZ/archive/refs/heads/main.zip);
+      2) ОБЛАЧНАЯ КОПИЯ на Yandex.Disk — запасной путь, когда GitHub недоступен:
          D:\Yandex.Disk\REVIT\Приложения и плагины\pyRevit\Расширения\XYZ.extension
-         Работает без сети и без прав на репозиторий. Это основной путь:
-         на ПК Глаголево расширение стоит не как git-клон, и облако —
-         единственный источник, который всегда под рукой;
-      2) GitHub (git-клон или ZIP-архив) — если облака нет.
+         (общая папка на обоих ПК; в ней же — бэкап локального кода инженера).
 
     Что делает:
       0) ДО любых изменений выгружает локальные отличия в облако
@@ -32,7 +32,7 @@
 
     После установки: в Revit нажать pyRevit -> Reload (перезапуск Revit не нужен).
     Дальше свежие функции подтягиваются сами: плагин при каждом Reload
-    сверяется с облачной копией (см. lib\xyz_selfupdate.py).
+    сверяется с GitHub (см. lib\xyz_selfupdate.py), облако — запасной путь.
 #>
 
 param(
@@ -238,6 +238,49 @@ function Save-Report {
     } catch { }
 }
 
+# ---------------------------------------------------------------- облако (запасной путь)
+function Install-Cloud {
+    # установка из облачной копии: папка заменяется целиком
+    if (Test-Path $ExtDir) {
+        $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
+        Move-Item -LiteralPath $ExtDir -Destination $old -Force
+        Say ('старая папка -> ' + $old)
+    }
+    $parent = Split-Path $ExtDir -Parent
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    Copy-Item -LiteralPath $CloudExt -Destination $ExtDir -Recurse -Force
+    # проверка: папка должна быть живой, иначе — вернуть бэкап
+    $alive = $false
+    foreach ($need in @('startup.py', 'lib\xyz_selfupdate.py', 'XYZ.tab\bundle.yaml')) {
+        if (Test-Path (Join-Path $ExtDir $need)) { $alive = $true }
+    }
+    if (-not $alive) {
+        Say 'копирование из облака не удалось — возвращаю бэкап'
+        try {
+            $old = Join-Path $BackupDir ('XYZ.extension_broken_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+            Move-Item -LiteralPath $ExtDir -Destination $old -Force
+            if (Test-Path $BackupDir) {
+                $back = @(Get-ChildItem -LiteralPath $BackupDir -Directory -Filter 'XYZ.extension_*' | Sort-Object Name -Descending | Select-Object -First 1)
+                if ($back.Count -gt 0) { Move-Item -LiteralPath $back[0].FullName -Destination $ExtDir -Force; Say 'старая версия возвращена' }
+            }
+        } catch { }
+        throw 'установка из облачной копии не удалась'
+    }
+    Say 'плагин установлен из облачной копии'
+    $script:mode = 'установка из облачной копии (Yandex.Disk)'
+    # метка версии: чтобы первый Reload не перезаписывал всё заново
+    $marker = Join-Path $CloudPath 'cloud_version.txt'
+    if (Test-Path $marker) {
+        $stampFile = Join-Path $PyRevitDir 'zb_cloud_stamp.txt'
+        try {
+            if (-not (Test-Path $PyRevitDir)) { New-Item -ItemType Directory -Force -Path $PyRevitDir | Out-Null }
+            Copy-Item -LiteralPath $marker -Destination $stampFile -Force
+            Say ('метка версии облака применена: ' + (Get-Content -LiteralPath $marker -Raw).Trim())
+        } catch { }
+    }
+}
+
 # ---------------------------------------------------------------- основное
 Say ('=== XYZ: установка / обновление ===')
 Say ('ПК: ' + $env:COMPUTERNAME + '   ' + (Get-Date -Format 'dd.MM.yyyy HH:mm:ss'))
@@ -246,14 +289,12 @@ Say ('Папка расширения: ' + $ExtDir)
 $git = Find-Git
 if ($git) { Say ('git найден: ' + $git) } else { Say 'git не найден' }
 
-# источник кода
+# источник кода: основной — GitHub; облако — запасной путь (нет связи)
 $useCloud = $false
 if ($Source -eq 'cloud') { $useCloud = $true }
 elseif ($Source -eq 'github') { $useCloud = $false }
-else { $useCloud = (Test-Path $CloudExt) }
+else { $useCloud = $false }   # auto → GitHub
 if ($useCloud -and -not (Test-Path $CloudExt)) {
-    # облака нет: молча уходить на архив GitHub нельзя — он затирает
-    # локальный код инженера. Останавливаемся с понятным сообщением.
     if ($Source -eq 'cloud') {
         throw ('облачная копия не найдена: ' + $CloudExt + ' — обновление из облака невозможно. Проверь, что Yandex.Disk подключён и папка расширения на месте.')
     }
@@ -264,6 +305,9 @@ if ($useCloud) {
     Say ('источник кода: облачная копия ' + $CloudExt)
 } else {
     Say ('источник кода: GitHub ' + $RepoUrl)
+    if ($Source -eq 'auto' -and (Test-Path $CloudExt)) {
+        Say 'облако — запасной путь (если GitHub недоступен)'
+    }
 }
 
 # в папке расширений не должно быть ВТОРОЙ копии нашего плагина:
@@ -297,45 +341,8 @@ $tmp = Join-Path $env:TEMP ('xyz_install_' + (Get-Date -Format 'HHmmss'))
 $mode = ''
 
 if ($useCloud) {
-    # 2) ставим из облачной копии: папка заменяется целиком
-    if (Test-Path $ExtDir) {
-        $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-        if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
-        Move-Item -LiteralPath $ExtDir -Destination $old -Force
-        Say ('старая папка -> ' + $old)
-    }
-    $parent = Split-Path $ExtDir -Parent
-    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    Copy-Item -LiteralPath $CloudExt -Destination $ExtDir -Recurse -Force
-    # проверка: папка должна быть живой, иначе — вернуть бэкап
-    $alive = $false
-    foreach ($need in @('startup.py', 'lib\xyz_selfupdate.py', 'XYZ.tab\bundle.yaml')) {
-        if (Test-Path (Join-Path $ExtDir $need)) { $alive = $true }
-    }
-    if (-not $alive) {
-        Say 'копирование из облака не удалось — возвращаю бэкап'
-        try {
-            $old = Join-Path $BackupDir ('XYZ.extension_broken_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-            Move-Item -LiteralPath $ExtDir -Destination $old -Force
-            if (Test-Path $BackupDir) {
-                $back = @(Get-ChildItem -LiteralPath $BackupDir -Directory -Filter 'XYZ.extension_*' | Sort-Object Name -Descending | Select-Object -First 1)
-                if ($back.Count -gt 0) { Move-Item -LiteralPath $back[0].FullName -Destination $ExtDir -Force; Say 'старая версия возвращена' }
-            }
-        } catch { }
-        throw 'установка из облачной копии не удалась'
-    }
-    Say 'плагин установлен из облачной копии'
-    $mode = 'установка из облачной копии (Yandex.Disk)'
-    # метка версии: чтобы первый Reload не перезаписывал всё заново
-    $marker = Join-Path $CloudPath 'cloud_version.txt'
-    if (Test-Path $marker) {
-        $stampFile = Join-Path $PyRevitDir 'zb_cloud_stamp.txt'
-        try {
-            if (-not (Test-Path $PyRevitDir)) { New-Item -ItemType Directory -Force -Path $PyRevitDir | Out-Null }
-            Copy-Item -LiteralPath $marker -Destination $stampFile -Force
-            Say ('метка версии облака применена: ' + (Get-Content -LiteralPath $marker -Raw).Trim())
-        } catch { }
-    }
+    # 2) ставим из облачной копии (запасной путь): папка заменяется целиком
+    Install-Cloud
 }
 elseif ($git -and (Test-Path (Join-Path $ExtDir '.git'))) {
     # 3) обновляем существующий клон
@@ -390,23 +397,32 @@ if (-not $mode) {
     } catch {
         Say ('не скачался архив: ' + $_.Exception.Message)
     }
-    if (-not $zipOk) { throw 'нет связи с GitHub — обновить плагин не удалось' }
-    Say 'Распаковываю...'
-    $unpack = Join-Path $tmp 'unpacked'
-    Expand-Archive -Path $zip -DestinationPath $unpack -Force
-    $src = Get-ChildItem -Path $unpack -Directory | Select-Object -First 1
-    if (-not $src) { throw 'не удалось распаковать архив' }
-    if (Test-Path $ExtDir) {
-        $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-        if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
-        Move-Item -LiteralPath $ExtDir -Destination $old -Force
-        Say ('старая папка -> ' + $old)
+    if (-not $zipOk) {
+        # GitHub недоступен — запасной путь: облачная копия
+        if ($Source -ne 'cloud' -and (Test-Path $CloudExt)) {
+            Say 'GitHub недоступен — ставлю из облачной копии (запасной путь)'
+            Install-Cloud
+        } else {
+            throw 'нет связи с GitHub — обновить плагин не удалось'
+        }
+    } else {
+        Say 'Распаковываю...'
+        $unpack = Join-Path $tmp 'unpacked'
+        Expand-Archive -Path $zip -DestinationPath $unpack -Force
+        $src = Get-ChildItem -Path $unpack -Directory | Select-Object -First 1
+        if (-not $src) { throw 'не удалось распаковать архив' }
+        if (Test-Path $ExtDir) {
+            $old = Join-Path $BackupDir ('XYZ.extension_old_' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+            if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null }
+            Move-Item -LiteralPath $ExtDir -Destination $old -Force
+            Say ('старая папка -> ' + $old)
+        }
+        $parent = Split-Path $ExtDir -Parent
+        if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        Move-Item -LiteralPath $src.FullName -Destination $ExtDir
+        Say 'плагин установлен из архива'
+        $mode = 'установка из архива (git не найден)'
     }
-    $parent = Split-Path $ExtDir -Parent
-    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    Move-Item -LiteralPath $src.FullName -Destination $ExtDir
-    Say 'плагин установлен из архива'
-    $mode = 'установка из архива (git не найден)'
 }
 
 # 6) старые папки панелей — убрать (иначе вторая панель «Оформить»)
