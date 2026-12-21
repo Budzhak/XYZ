@@ -9,12 +9,11 @@
   * startup.py при каждом Reload вызывает update() — код тянется с GitHub
     сам: git-клон (fetch + reset --hard) или ZIP-архив ветки main;
   * если папка расширения НЕ под git (так стоит плагин на ПК Глаголево) —
-    код берётся из ОБЛАЧНОЙ копии на Yandex.Disk
-    (REVIT\\Приложения и плагины\\pyRevit\\Расширения\\XYZ.extension):
-    это общая папка на обоих ПК, она работает без сети и без прав на
-    приватный репозиторий. Архив GitHub — только запасной путь, и он
-    затирает локальный код инженера (четырёхшаговую легенду), поэтому
-    облако идёт первым;
+    код берётся АРХИВОМ с GitHub (ветка main); облачная копия на
+    Yandex.Disk — только запасной путь, когда GitHub недоступен, и место
+    бэкапа локального кода инженера (db, 21.12.2026: «договорились, что
+    выгрузка идёт через GitHub»). Облако никогда не откатывает код,
+    уже взятый с GitHub;
   * обновление НЕ отменяется из-за «грязного» дерева: локальные правки
     инженера сначала копируются в %APPDATA%\\pyRevit\\zb_backup\\, потом
     дерево сбрасывается на origin/ветка, и правки возвращаются на место —
@@ -77,6 +76,37 @@ SKIP_DIRS = ('.git', '__pycache__', 'zb_tmp', 'zb_backup')
 # не возвращаются на место (иначе на ПК с правками новая логика не доедет
 # никогда). Копия инженера остаётся рядом — <файл>.local.bak
 SELF_FILES = ('lib/xyz_selfupdate.py', 'startup.py', 'lib/xyz_panel.py')
+
+# Флаги пересборки сессии pyRevit живут в AppDomain, а не в модуле: модуль
+# переимпортируется (cleanup делает sys.modules.pop), и флаг в модуле
+# обнулялся — вторая пересборка всё равно запрашивалась, и инженер выключал
+# Revit (db, 21.12.2026).
+try:
+    from System import AppDomain
+except Exception:
+    AppDomain = None
+RELOAD_PENDING_KEY = 'xyz_reload_pending_v1'   # пересборка уже запланирована
+LAST_RELOAD_KEY = 'xyz_last_reload_v1'         # когда была последняя пересборка
+
+
+def _domain_get(key):
+    """Значение из AppDomain (None, если AppDomain недоступен)."""
+    if AppDomain is None:
+        return None
+    try:
+        return AppDomain.CurrentDomain.GetData(key)
+    except Exception:
+        return None
+
+
+def _domain_set(key, value):
+    """Записать значение в AppDomain (ошибка — не критична)."""
+    if AppDomain is None:
+        return
+    try:
+        AppDomain.CurrentDomain.SetData(key, value)
+    except Exception:
+        pass
 
 
 def _log(msg):
@@ -1212,8 +1242,28 @@ def reload_pending():
 
     Чтобы не пересобирать сессию дважды подряд (инженер работает — лента
     прыгает, 21.12.2026): если пересборка уже в очереди, новую не просим.
+    Флаг лежит в AppDomain — модуль переимпортируется, и флаг в модуле
+    обнулялся бы (вторая пересборка всё равно уходила).
     """
+    v = _domain_get(RELOAD_PENDING_KEY)
+    if v is not None:
+        return bool(v)
     return bool(_reload_state.get('pending'))
+
+
+def reload_recent(seconds=120):
+    """Была ли пересборка сессии недавно (в пределах seconds назад).
+
+    После пересборки лента уже собрана заново — вторую в очередь не ставим:
+    инженер не должен видеть, как лента прыгает дважды подряд.
+    """
+    ts = _domain_get(LAST_RELOAD_KEY)
+    try:
+        if ts is None:
+            return False
+        return (time.time() - float(ts)) < float(seconds)
+    except Exception:
+        return False
 
 
 def reload_pyrevit(delay_s=6.0):
@@ -1244,12 +1294,15 @@ def reload_pyrevit(delay_s=6.0):
             timer.Interval = TimeSpan.FromSeconds(delay_s)
         state = {'done': False}
         _reload_state['pending'] = True
+        _domain_set(RELOAD_PENDING_KEY, True)
 
         def _do(*args):
             if state['done']:
                 return
             state['done'] = True
             _reload_state['pending'] = False
+            _domain_set(RELOAD_PENDING_KEY, False)
+            _domain_set(LAST_RELOAD_KEY, time.time())
             try:
                 timer.Stop()
             except Exception:
@@ -1285,5 +1338,6 @@ def reload_pyrevit(delay_s=6.0):
         # таймер не запустился — снимаем флаг, иначе пересборку сессии
         # никто не закажет (cleanup будет ждать её вечно)
         _reload_state['pending'] = False
+        _domain_set(RELOAD_PENDING_KEY, False)
         _log('reload: ' + traceback.format_exc())
         return False

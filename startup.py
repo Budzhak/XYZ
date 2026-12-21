@@ -89,10 +89,19 @@ try:
         for _m in ('xyz_settings', 'xyz_newyear', 'xyz_forms', 'xyz_ctxpanel',
                    'xyz_elev_marks', 'xyz_airbal', 'xyz_legend'):
             sys.modules.pop(_m, None)
+        # Старые копии расширения убираем СЕЙЧАС, до пересборки: вкладка
+        # старой копии исчезнет при этой же пересборке — вторая не нужна
+        # (db, 21.12.2026: инженер выключал Revit из-за прыгающей ленты).
+        try:
+            _moved = xyz_selfupdate.cleanup_stale_extensions(_here)
+            if _moved:
+                _log('cleanup: убраны старые копии расширения: %s'
+                     % ', '.join(_moved))
+        except Exception:
+            _log('cleanup: ' + traceback.format_exc())
         # и перезагружаем сессию pyRevit — тогда новый код и новая панель
         # вступят в силу сразу, без второго нажатия Reload (задержка — чтобы
-        # лента успела собраться; 15 с, чтобы таймер успел убрать старые копии
-        # расширения — иначе сессия пересобиралась бы дважды подряд)
+        # лента успела собраться; 15 с)
         xyz_selfupdate.reload_pyrevit(15.0)
         _UPDATED = True
 except Exception:
@@ -594,6 +603,9 @@ def _ensure_panel(*args):
                             if xyz_selfupdate.reload_pending():
                                 _log('cleanup: пересборка сессии уже запланирована — '
                                      'жду её')
+                            elif xyz_selfupdate.reload_recent(120):
+                                _log('cleanup: пересборка была недавно — '
+                                     'вторую не прошу')
                             else:
                                 xyz_selfupdate.reload_pyrevit(8.0)
                                 _log('cleanup: прошу пересобрать сессию pyRevit')
