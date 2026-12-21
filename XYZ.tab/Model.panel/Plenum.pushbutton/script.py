@@ -886,7 +886,7 @@ class PlenumWindow(forms.WPFWindow):
         dx, dy = p.X - p0.X, p.Y - p0.Y
         if abs(dx) + abs(dy) < 3:
             return
-        self.yaw = yw - dx * 0.5
+        self.yaw = yw + dx * 0.5
         self.pitch = max(-89.9, min(89.9, pt + dy * 0.5))
         self.draw()
 
