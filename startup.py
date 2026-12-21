@@ -307,7 +307,13 @@ try:
 
     def _ensure_ctx(*args):
         try:
-            _done['ctx'] = bool(xyz_ctxpanel.ensure(_ctx_uiapp))
+            ok = bool(xyz_ctxpanel.ensure(_ctx_uiapp))
+            _done['ctx'] = ok
+            # вкладка «Изменить» появляется только при выделении элемента —
+            # пока панели нет, проверяем часто (3 с), когда есть — реже (15 с)
+            tm = AppDomain.CurrentDomain.GetData(KEY)
+            if tm is not None:
+                tm.Interval = TimeSpan.FromSeconds(10 if ok else 3)
         except Exception:
             _log('ctxpanel: ' + traceback.format_exc())
 
@@ -378,16 +384,18 @@ except Exception:
 
 
 # ------------------------------------------------------------------
-# Таймер больше не нужен, когда всё на месте (или через 5 минут на всякий случай).
+# Таймер ленты. Совсем не останавливаем: Revit пересоздаёт вкладку «Изменить»
+# при смене категории выделения — нашу панель «XYZ» туда надо вернуть, а
+# проверка идёт по таймеру. Когда всё на месте — проверяем реже (15 с).
 # ------------------------------------------------------------------
 def _stop_when_done(*args):
     try:
         _done['n'] += 1
-        if (_done['icon'] and _done['ctx'] and _done['tab']) or _done['n'] >= 100:
+        if _done['icon'] and _done['ctx'] and _done['tab']:
             tm = AppDomain.CurrentDomain.GetData(KEY)
-            if tm is not None:
-                tm.Stop()
-            _log('timer stopped: %s' % dict(_done))
+            if tm is not None and tm.Interval.TotalSeconds < 10:
+                tm.Interval = TimeSpan.FromSeconds(10)
+                _log('лента в порядке — проверяем раз в 10 с: %s' % dict(_done))
     except Exception:
         _log('timer stop: ' + traceback.format_exc())
 

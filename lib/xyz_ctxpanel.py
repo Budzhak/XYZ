@@ -93,6 +93,16 @@ def _log(msg):
             f.write(u'%s\n' % msg)
     except Exception:
         pass
+    # и в общую облачную папку: состояние ПК Глаголево видно отсюда
+    try:
+        import io, os, time
+        cloud = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
+        if os.path.isdir(cloud):
+            pc = os.environ.get('COMPUTERNAME', '?')
+            with io.open(os.path.join(cloud, 'xyz_ctxpanel.log'), 'a', encoding='utf-8') as f:
+                f.write(u'%s [%s] %s\n' % (time.strftime(u'%d.%m.%Y %H:%M:%S'), pc, msg))
+    except Exception:
+        pass
 
 
 class _Post(ICommand):
@@ -143,9 +153,24 @@ def _find_live(cmd_id):
 
 
 def _live_panels(tab):
-    """Панели вкладки, видимые на ленте. После Reload pyRevit старые панели (до
-    переименования) остаются скрытыми до перезапуска Revit — их кнопки не брать."""
-    return [p for p in tab.Panels if p.Source is not None and p.IsVisible]
+    """Панели вкладки, из которых копируем кнопки.
+
+    После Reload pyRevit старые панели (до переименования) остаются в ленте
+    скрытыми — их кнопки не берём. Если видимых нет (лента ещё не собралась) —
+    берём все: копии всё равно нужно создать, а ссылки на кнопки обновляются
+    по Id.
+    """
+    all_p = [p for p in tab.Panels if p.Source is not None]
+    vis = [p for p in all_p if p.IsVisible]
+    return vis if vis else all_p
+
+
+def _panel_priority(p):
+    """Панель из текущего бандла (Annotate2) — первая: её кнопки актуальны."""
+    try:
+        return 0 if u'Annote2' in (p.Source.Id or u'') else 1
+    except Exception:
+        return 1
 
 
 def _tab(tid=None, title=None):
@@ -270,12 +295,16 @@ def install(uiapp, buttons=BUTTONS):
     remove()
     found = {}
     names = list(buttons) + [b for g in COMPACT for b in g]
-    for p in _live_panels(xyz_tab):
+    panels = sorted(_live_panels(xyz_tab), key=_panel_priority)
+    for p in panels:
         for it in _walk(p.Source.Items):
             iid = getattr(it, 'Id', None) or u''
             for b in names:
-                if iid.endswith(u'%' + b):
+                # первая подходящая панель выигрывает: текущая — важнее старой
+                if iid.endswith(u'%' + b) and b not in found:
                     found[b] = it
+    if not found:
+        _log(u'кнопки XYZ на вкладке не найдены (панелей %d)' % len(panels))
     cmd = _Post(uiapp)
     _keep.append(cmd)
     src = aw.RibbonPanelSource()
