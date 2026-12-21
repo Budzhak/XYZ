@@ -743,11 +743,22 @@ def _ensure(uiapp, allow_reload=True):
     # срез живой панели — в облако раз за сессию: с другого ПК видно, какая
     # панель реально собрана (21.12.2026, ПК Глаголево)
     if not _report_state['done']:
-        _report_state['done'] = True
+        # Срез в облако — когда панель уже собрана. В первые секунды сессии
+        # лента ещё пуста, и срез в 36 байт («вкладка XYZ: панелей 6»)
+        # выглядит как поломка и сбивает разбор (21.12.2026, ПК Глаголево:
+        # пустой срез в 08:14:54, полный — в 08:17:25).
+        # Если панель не собралась за 30 с — пишем как есть, чтобы был виден факт.
         try:
-            _cloud_report(_composition(uiapp))
+            _comp = _composition(uiapp)
         except Exception:
-            pass
+            _comp = u''
+        _report_state['tries'] = _report_state.get('tries', 0) + 1
+        if u'PushButton' in _comp or _report_state['tries'] > 10:
+            _report_state['done'] = True
+            try:
+                _cloud_report(_comp)
+            except Exception:
+                pass
     if live is not None:
         missing = [n for n in expected if n not in names]
         extra = [n for n in names if n not in expected]
