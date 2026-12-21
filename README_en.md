@@ -21,7 +21,7 @@ MEP tools for Revit: tags, schematics, plenum families, fabrication sketches, qu
 
 </div>
 
-![Inspect, Annotate and the contextual XYZ panel. Untagged Runs is highlighted.](docs/img/ribbon_en.png)
+![All 46 commands on the seven panels of the XYZ tab](docs/img/ribbon_en.png)
 
 ## Contents
 
@@ -38,16 +38,17 @@ MEP tools for Revit: tags, schematics, plenum families, fabrication sketches, qu
 
 ## Features
 
-XYZ adds its own **XYZ** tab to the Revit ribbon with six panels:
+The **XYZ** tab in Revit has 46 commands across seven panels.
 
 | Panel | Purpose |
 |---|---|
 | **Inspect** | identify selected elements, inspect filters, filter by type and mark elements |
-| **Model** | routing alignment, plenums, sketches, links, quantities, naming, volumes |
+| **Model** | routing alignment, plenums, air handling units, sketches, links, 3D views, quantities, names, volumes and air balance |
 | **Explode** | exploded views by connections |
 | **Annotate** | tags and leaders, numbering, refrigerant runs and untagged pipe runs |
-| **Publish** | sheet contents and numbering, vector PDF |
+| **Publish** | sheet contents, renumbering, vector PDF and symbol legends |
 | **Exchange** | schedules ⇄ Excel, schedule formatting, screen recording |
+| **New Year** | show or hide holiday decorations on the ribbon |
 
 Hover over a button to see its tooltip. Button titles and tooltips are available in English and Russian; pyRevit shows them in its own UI language. Command windows and the detailed button docs (`docs/Кнопки`) are in Russian for now.
 
@@ -146,6 +147,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 |:-:|---|---|:-:|
 | <img src="docs/img/icons_bg/Равнение.png" width="32"> | [MEP Align](docs/Кнопки/Равнение.md) | pipes, ducts, cable trays: onto the reference axis, to its elevation, plumb risers | |
 | <img src="docs/img/icons_bg/Пленум.png" width="32"> | [Plenum](docs/Кнопки/Пленум.md) | plenum box family with branch connections | [▶](docs/img/gif/Пленум.gif) |
+| <img src="XYZ.tab/Model.panel/VentUst.pushbutton/icon.png" width="32"> | **ПВУ** | Build a supply, exhaust or combined air handling unit from sections, preview it in 3D and create an RFA family. | |
 | <img src="docs/img/icons_bg/Эскиз.png" width="32"> | [Fabrication Sketch](docs/Кнопки/Эскиз.md) | a fabrication sketch of a family in a legend view: views, axonometry, Revit dimensions, openings, notes | [▶](docs/img/gif/Эскиз.gif) |
 | <img src="docs/img/icons_bg/Как%20у%20тебя.png" width="32"> | [Replace by Sample](docs/Кнопки/Как%20у%20тебя.md) | replaces an element with the type of a sample element | |
 | <img src="docs/img/icons_bg/Прозрачные%20связи.png" width="32"> | [Link Transparency](docs/Кнопки/Прозрачные%20связи.md) | transparency slider for linked models (via view filters) | [▶](docs/img/gif/Прозрачные%20связи.gif) |
@@ -155,6 +157,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 | <img src="docs/img/icons_bg/Количество.png" width="32"> | [Quantities](docs/Кнопки/Количество.md) | quantities with allowances by rules (category + condition → how to count → allowance), with a before/after preview | |
 | <img src="docs/img/icons_bg/Наименования.png" width="32"> | [Naming](docs/Кнопки/Наименования.md) | fills name, section and sort-key parameters from rule templates, with a before/after preview | [▶](docs/img/gif/Наименования.gif) |
 | <img src="docs/img/icons_bg/Объёмы.png" width="32"> | [Space Volumes](docs/Кнопки/Объёмы.md) | masses from MEP spaces, view colouring by a parameter, legends with totals | [▶](docs/img/gif/Объёмы.gif) |
+| <img src="XYZ.tab/Model.panel/AirBal.pushbutton/icon.png" width="32"> | **Air Balance** | Compare supply and exhaust flows at air terminals with the design values for each space. Review imbalances and transfer air through doors. | |
 
 ### Explode
 
@@ -181,6 +184,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 | <img src="docs/img/icons_bg/Опись%20листов.png" width="32"> | [Sheet Contents](docs/Кнопки/Опись%20листов.md) | sheet contents → Excel | [▶](docs/img/gif/Опись%20листов.gif) |
 | <img src="docs/img/icons_bg/По%20порядку.png" width="32"> | [Renumber Sheets](docs/Кнопки/По%20порядку.md) | sheet numbers in order within Project Browser groups, with a preview | [▶](docs/img/gif/По%20порядку.gif) |
 | <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [Vector PDF](docs/Кнопки/PDF%20вектор.md) | sheets to lightweight vector PDF (raster sheets skipped, optimised) | [▶](docs/img/gif/PDF%20вектор.gif) |
+| <img src="XYZ.tab/Publish.panel/Legenda.pushbutton/icon.png" width="32"> | **Symbol Legend** | Create a legend of element types visible on the selected sheets. | |
 
 ### Exchange
 
@@ -190,6 +194,12 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 | <img src="docs/img/icons_bg/Забрать.png" width="32"> | [Excel to Schedule](docs/Кнопки/Забрать.md) | Excel → Revit | |
 | <img src="docs/img/icons_bg/Под%20копирку.png" width="32"> | [Copy Format](docs/Кнопки/Под%20копирку.md) | schedule formatting → other schedules with the same columns; Shift+click — column widths only | |
 | <img src="docs/img/icons_bg/%D0%97%D0%B0%D0%BF%D0%B8%D1%81%D1%8C.png" width="32"> | [Screen Recorder](docs/Кнопки/Запись.md) | launches [XYZ Record](https://github.com/Budzhak/XYZ-Record) (screen + voice) from Revit; downloads it from GitHub if missing; Shift+click — program folder | |
+
+### New Year
+
+| | Button | What it does | |
+|:-:|---|---|:-:|
+| <img src="XYZ.tab/NewYear.panel/Girlyanda.pushbutton/icon.png" width="32"> | **Garland** | Toggle the lights and the animated sleigh on the XYZ tab. | |
 
 ## General rules
 
