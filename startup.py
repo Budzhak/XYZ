@@ -16,6 +16,9 @@ LOG = os.path.join(os.environ.get('TEMP', ''), 'zb_tab_icon.log')
 # быть свой, а разбираться надо по одному файлу
 LOG2 = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming', 'pyRevit',
                      'zb_startup.log')
+# третий лог — в облако: состояние другого ПК (Глаголево) видно отсюда,
+# не нужно просить инженера присылать файлы (21.12.2026)
+CLOUD = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
 
 
 def _log(msg):
@@ -35,6 +38,17 @@ def _log(msg):
                     f.write(msg + u'\n')
             except Exception:
                 pass
+        # и в облако — по этому файлу видно, что происходит с лентой на ПК Глаголево
+        try:
+            import time
+            if os.path.isdir(CLOUD):
+                pc = os.environ.get('COMPUTERNAME', '?')
+                path = os.path.join(CLOUD, u'startup_%s.log' % pc)
+                with io.open(path, 'a', encoding='utf-8') as f:
+                    f.write(u'%s %s\n'
+                            % (time.strftime(u'%d.%m.%Y %H:%M:%S'), msg))
+        except Exception:
+            pass
     except Exception as ex:
         try:
             with open(LOG, 'a') as f:
@@ -532,15 +546,16 @@ except Exception:
 # пересоберётся и панель встанет свежей.
 # ------------------------------------------------------------------
 if _UPDATED:
-    _log('panel: пропуск — код обновлён, ждём пересборки сессии')
+    _log('panel: код обновлён — проверяем панель, пересборку не просим')
 else:
-    try:
-        sys.modules.pop('xyz_panel', None)
-        import xyz_panel
-        _np = xyz_panel.ensure(__revit__)
-        _log('panel: %s' % _np)
-    except Exception:
-        _log('panel: ' + traceback.format_exc())
+    _log('panel: проверяем панель')
+try:
+    sys.modules.pop('xyz_panel', None)
+    import xyz_panel
+    _np = xyz_panel.ensure(__revit__, allow_reload=not _UPDATED)
+    _log('panel: %s' % _np)
+except Exception:
+    _log('panel: ' + traceback.format_exc())
 
 
 def _ensure_panel(*args):

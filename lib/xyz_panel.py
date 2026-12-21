@@ -35,6 +35,7 @@ import io
 import os
 import sys
 import time
+import traceback
 
 import clr
 clr.AddReference('AdWindows')
@@ -695,6 +696,20 @@ def _composition(app):
 
 
 def ensure(uiapp, allow_reload=True):
+    """Обёртка: любая ошибка — в журнал (панель и облако), а не наружу.
+
+    Раньше исключение из проверки поднималось в startup.py, где его ловили и
+    писали только в локальный файл — с другого ПК не видно, почему панель
+    не проверяется (21.12.2026, ПК Глаголево).
+    """
+    try:
+        return _ensure(uiapp, allow_reload)
+    except Exception:
+        _log(u'ошибка проверки панели: %s' % traceback.format_exc())
+        return 0
+
+
+def _ensure(uiapp, allow_reload=True):
     """Проверить панель «Оформить»: состав, значки, подсказки, место на ленте.
 
     Панель родная (создаёт её pyRevit из бандла), поэтому состав задаёт
