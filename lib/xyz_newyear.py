@@ -8,8 +8,14 @@ from System.Collections import ArrayList
 from System.Diagnostics import Stopwatch
 from System.IO import FileStream, FileMode, FileAccess, FileShare
 from System.Windows import Rect, Point, PresentationSource, Duration
-from System.Windows.Controls import Image, Canvas
-from System.Windows.Controls.Primitives import Popup, PlacementMode
+from System.Windows.Documents import Adorner, AdornerLayer
+from System.Windows.Media import (DrawingBrush, DrawingGroup, SolidColorBrush, Color,
+                                  Pen, RectangleGeometry, VisualTreeHelper)
+try:
+    clr.AddReference('RevitAPIUI')
+    from Autodesk.Revit.UI import UIThemeManager, UITheme
+except (ImportError, IOError):
+    UIThemeManager = None
 from System.Windows.Media import (ImageBrush, TileMode, BrushMappingMode, AlignmentX,
                                   AlignmentY, Stretch, TranslateTransform)
 from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
@@ -23,7 +29,8 @@ TAB_ID=u'XYZ'
 KEY='db_newyear_timers'
 WATCH_KEY='db_newyear_watch'
 WIN_KEY='db_newyear_santa_win'
-VERSION=u'2.2 / 18.12.2026'
+ICONS_KEY='db_newyear_icon_sources'
+VERSION=u'2.3 / 21.12.2026'
 SANTA_EVERY_S=60
 SANTA_FLIGHT_S=8.
 BLINK_S=1.
@@ -117,7 +124,158 @@ def _brush(path):
     return b
 
 
-# ------------------------------------------------------------------ лента
+def _dark_theme():
+    if UIThemeManager is not None:
+        try:
+            return UIThemeManager.CurrentTheme == UITheme.Dark
+        except Exception:
+            return _state.get('dark', False)
+    return False
+
+
+def _color(rgb):
+    return SolidColorBrush(Color.FromRgb(*rgb))
+
+
+def _night_brush(phase, title=False):
+    """Тёмная подложка. Цветные лампы только у верхнего края кнопок."""
+    w, h = 240., 20. if title else 160.
+    bounds = Rect(0., 0., w, h)
+    drawing = DrawingGroup()
+    dc = drawing.Open()
+    try:
+        dc.DrawRectangle(_color((34, 43, 55) if title else (43, 54, 68)), None, bounds)
+        if title:
+            snow = _color((67, 87, 104))
+            for x, y in ((12, 6), (29, 15), (207, 9), (227, 5)):
+                dc.DrawEllipse(snow, None, Point(x, y), 1., 1.)
+        else:
+            wire = Pen(_color((109, 162, 139)), 1.)
+            colors = [(255, 104, 96), (255, 207, 91), (94, 232, 174),
+                      (135, 200, 255), (214, 147, 254)]
+            last = Point(0., 1.)
+            for i in range(12):
+                x = i * 20. + 10.
+                y = (3., 4., 3., 1.)[i % 4]
+                node = Point(x, y)
+                dc.DrawLine(wire, last, node)
+                dc.DrawLine(wire, node, Point(x, y+2.))
+                last = node
+                rgb = colors[i % len(colors)]
+                lit = i % 2 == phase
+                if not lit:
+                    rgb = tuple((v+45)//2 for v in rgb)
+                dc.DrawEllipse(_color(rgb), None, Point(x, y+3.), 1.8, 2.4)
+                if lit:
+                    dc.DrawEllipse(_color((255, 248, 213)), None, Point(x, y+2.5), .7, .9)
+            dc.DrawLine(wire, last, Point(w, 1.))
+            flake = Pen(_color((63, 81, 99)), .9)
+            for x, y in ((24, 16), (87, 30), (159, 14), (207, 35)):
+                for dx, dy in ((3., 0.), (1.5, 2.6), (-1.5, 2.6)):
+                    dc.DrawLine(flake, Point(x-dx, y-dy), Point(x+dx, y+dy))
+    finally:
+        dc.Close()
+    brush = DrawingBrush(drawing)
+    brush.TileMode = TileMode.Tile
+    brush.ViewportUnits = BrushMappingMode.Absolute
+    brush.Viewport = bounds
+    brush.Freeze()
+    return brush
+
+
+def _outlined(source):
+    """Тонкая светлая кромка по альфа-каналу сохраняет цвета команд XYZ."""
+    from System.Windows.Media import DrawingVisual, PixelFormats
+    from System.Windows.Media.Imaging import RenderTargetBitmap
+    w, h = source.Width, source.Height
+    visual = DrawingVisual()
+    dc = visual.RenderOpen()
+    try:
+        border = _color((225, 238, 246))
+        mask = ImageBrush(source)
+        for dx, dy in ((-.8, 0.), (.8, 0.), (0., -.8), (0., .8)):
+            dc.PushTransform(TranslateTransform(dx, dy))
+            dc.PushOpacityMask(mask)
+            dc.DrawRectangle(border, None, Rect(0., 0., w, h))
+            dc.Pop()
+            dc.Pop()
+        dc.DrawImage(source, Rect(0., 0., w, h))
+    finally:
+        dc.Close()
+    output = RenderTargetBitmap(source.PixelWidth, source.PixelHeight,
+                                source.DpiX, source.DpiY, PixelFormats.Pbgra32)
+    output.Render(visual)
+    output.Freeze()
+    return output
+
+
+def _buttons(items):
+    for item in items:
+        yield item
+        children = getattr(item, 'Items', None)
+        if children is not None:
+            for child in _buttons(children):
+                yield child
+
+
+def _icon_contrast(dark):
+    # Ссылки на исходники остаются доступны после Reload в другом движке.
+    from System.Windows.Media.Imaging import BitmapSource
+    originals = ad.GetData(ICONS_KEY)
+    if not dark:
+        if originals is not None:
+            for entry in originals:
+                item, prop, original, decorated = entry
+                try:
+                    if getattr(item, prop) == decorated:
+                        setattr(item, prop, original)
+                except Exception:
+                    _log(u'Восстановление значка: ' + traceback.format_exc())
+            ad.SetData(ICONS_KEY, None)
+        return
+    if originals is None:
+        originals = ArrayList()
+        ad.SetData(ICONS_KEY, originals)
+    known = set(entry[3] for entry in originals)
+    for panel in _panels():
+        source = getattr(panel, 'Source', None)
+        if source is None:
+            continue
+        for item in _buttons(source.Items):
+            for prop in ('Image', 'LargeImage'):
+                image = getattr(item, prop, None)
+                if not isinstance(image, BitmapSource) or image in known:
+                    continue
+                try:
+                    decorated = _outlined(image)
+                    setattr(item, prop, decorated)
+                    entry = ArrayList()
+                    for value in (item, prop, image, decorated):
+                        entry.Add(value)
+                    originals.Add(entry)
+                    known.add(decorated)
+                except Exception:
+                    _log(u'Контраст значка: ' + traceback.format_exc())
+
+
+def _sync_theme():
+    dark = _dark_theme()
+    if dark == _state.get('dark'):
+        return
+    if dark:
+        brushes = [_night_brush(0), _night_brush(1)]
+        title = _night_brush(0, title=True)
+    else:
+        brushes = [_brush(os.path.join(HERE, 'ny_body_' + s + '.png')) for s in ('A','B')]
+        title = _brush(os.path.join(HERE, 'ny_title_trees.png'))
+    _state.update(dark=dark, brushes=brushes, title=title)
+    _apply(brushes[0], title)
+    if not dark:
+        _icon_contrast(False)
+    _log(u'Тема XYZ: ' + (u'тёмная' if dark else u'светлая'))
+
+
+
 def _panels():
     rib = ComponentManager.Ribbon
     if rib is None:
@@ -183,17 +341,44 @@ def _alive():
     items=ad.GetData(KEY)
     return bool(items is not None and items.Count and all(_timer_on(t) for t in items))
 
+class SleighAdorner(Adorner):
+    """Рисуем в координатах самой ленты, включая её масштаб Windows."""
+    def __init__(self, ribbon):
+        Adorner.__init__(self, ribbon)
+        self.IsHitTestVisible = False
+        self.Focusable = False
+        self.bitmap = _state['santa']
+        self.motion = TranslateTransform(-152., 0.)
+
+    def OnRender(self, dc):
+        size = self.AdornedElement.RenderSize
+        dc.PushClip(RectangleGeometry(Rect(0., 0., size.Width, size.Height)))
+        dc.PushTransform(self.motion)
+        dc.DrawImage(self.bitmap, Rect(0., 0., 152., 39.))
+        dc.Pop()
+        dc.Pop()
+
+
 def _close():
-    pop=ad.GetData(WIN_KEY)
-    if pop is None:return
-    ad.SetData(WIN_KEY,None)
+    flight = ad.GetData(WIN_KEY)
+    if flight is None:
+        return
+    ad.SetData(WIN_KEY, None)
     try:
-        if isinstance(pop,Popup):
-            pop.IsOpen=False
-            pop.Child=None
-            pop.PlacementTarget=None
-        else:pop.Close()
-    except Exception:_log(u'Остановка пролёта: '+traceback.format_exc())
+        if isinstance(flight, Adorner):
+            layer = VisualTreeHelper.GetParent(flight)
+            if isinstance(layer, AdornerLayer):
+                layer.Remove(flight)
+        elif hasattr(flight, 'IsOpen'):
+            # Первый Reload с предыдущей версии мог застать открытый Popup.
+            flight.IsOpen = False
+            flight.Child = None
+            flight.PlacementTarget = None
+        else:
+            flight.Close()
+    except Exception:
+        _log(u'Остановка пролёта: ' + traceback.format_exc())
+
 
 def stop():
     # Новая команда может исполняться в другом движке IronPython.
@@ -208,6 +393,7 @@ def stop():
             if hasattr(tm,'Dispose'):tm.Dispose()
         except Exception:_log(u'Остановка таймера: '+traceback.format_exc())
     _close()
+    _icon_contrast(False)
     _state.clear()
     for p in _panels():
         p.CustomPanelBackground=None
@@ -223,39 +409,21 @@ def fly_santa(*args):
     if not _alive() or not _xyz_tab_active() or not rib.IsVisible:return False
     if ad.GetData(WIN_KEY) is not None:return False
     if PresentationSource.FromVisual(rib) is None or rib.ActualWidth<150 or rib.ActualHeight<25:return False
-    width=rib.ActualWidth
-    img=Image()
-    img.Source=_state['santa']
-    img.Width=152.
-    img.Height=39.
-    img.IsHitTestVisible=False
-    surface=Canvas()
-    surface.Width=width
-    surface.Height=img.Height
-    surface.ClipToBounds=True
-    surface.IsHitTestVisible=False
-    surface.Children.Add(img)
-    motion=TranslateTransform(-img.Width,0.)
-    img.RenderTransform=motion
-    pop=Popup()
-    pop.PlacementTarget=rib
-    pop.Placement=PlacementMode.Relative
-    pop.VerticalOffset=0.
-    pop.HorizontalOffset=0.
-    pop.AllowsTransparency=True
-    pop.IsHitTestVisible=False
-    pop.Focusable=False
-    pop.StaysOpen=True
-    pop.Child=surface
-    ad.SetData(WIN_KEY,pop)
+    width = rib.ActualWidth
+    layer = AdornerLayer.GetAdornerLayer(rib)
+    if layer is None:
+        return False
+    flight = SleighAdorner(rib)
+    ad.SetData(WIN_KEY, flight)
     try:
-        pop.IsOpen=True
-        motion.BeginAnimation(TranslateTransform.XProperty,
-             DoubleAnimation(-img.Width,width,Duration(TimeSpan.FromSeconds(SANTA_FLIGHT_S))))
-        if not pop.IsOpen:raise ValueError('Popup failed to open')
+        layer.Add(flight)
+        flight.motion.BeginAnimation(TranslateTransform.XProperty,
+            DoubleAnimation(-152., width, Duration(TimeSpan.FromSeconds(SANTA_FLIGHT_S))))
+        _state['width'] = width
     except Exception:
         _close()
         raise
+
     _state.update(flight=_now(),next_flight=_now()+SANTA_EVERY_S,proof=False,
                   count=_state['count']+1,source=PresentationSource.FromVisual(rib))
     _log(u'Дед Мороз · старт %d · ширина %.0f'%(_state['count'],width))
@@ -277,6 +445,7 @@ def _tick(sender,event):
             if not is_on():
                 stop()
                 return
+        _sync_theme()
         tab=_xyz_tab()
         if tab is not None and u'\U0001F384' not in (tab.Title or u''):
             tab.Title=(tab.Title or TAB_ID)+u' \U0001F384'
@@ -290,18 +459,24 @@ def _tick(sender,event):
                 owner=Window.GetWindow(rib)
                 if owner is not None and (owner.WindowState==WindowState.Minimized or not owner.IsActive):visible=False
 
-        pop=ad.GetData(WIN_KEY)
-        if pop is not None:
-            elapsed=now-_state['flight']
-            if not visible or elapsed>=SANTA_FLIGHT_S or not pop.IsOpen or src!=_state['source'] or abs(rib.ActualWidth-pop.Child.Width)>2.:
+        flight = ad.GetData(WIN_KEY)
+        if flight is not None:
+            elapsed = now - _state['flight']
+            if (not visible or elapsed >= SANTA_FLIGHT_S or src != _state['source']
+                    or abs(rib.ActualWidth - _state['width']) > 2.
+                    or VisualTreeHelper.GetParent(flight) is None):
                 _close()
-                if elapsed<2.:_state['next_flight']=now+1.
-            elif not _state['proof'] and elapsed>=1.:
-                child=pop.Child.Children[0]
-                x=child.RenderTransform.X
-                if child.IsVisible and 0<x<pop.Child.ActualWidth:
-                    _state['proof']=True
-                    _log(u'Дед Мороз · в кадре x=%.1f, размер %.0f × %.0f'%(x,child.ActualWidth,child.ActualHeight))
+                if elapsed < SANTA_FLIGHT_S:
+                    _state['next_flight'] = now + 1.
+            elif not _state['proof'] and elapsed >= 1.:
+                x = flight.motion.X
+                if flight.IsVisible and 0 < x < rib.ActualWidth:
+                    _state['proof'] = True
+                    _log(u'Дед Мороз · внутри ленты x=%.1f' % x)
+
+        if visible and _state['dark'] and not _state.get('icons_visible'):
+            _icon_contrast(True)
+        _state['icons_visible'] = visible and _state['dark']
         if visible and now>=_state['blink']:
             _state['n']+=1
             _apply(_state['brushes'][_state['n']%2],_state['title'])
@@ -321,10 +496,10 @@ def start(force=False):
     stop()
     if not (force or is_on()):return False
     try:
-        _state.update(brushes=[_brush(os.path.join(HERE,'ny_body_'+s+'.png')) for s in ('A','B')],
-                      title=_brush(os.path.join(HERE,'ny_title_trees.png')),
-                      santa=_bitmap(os.path.join(HERE,'ny_santa@2x.png')),
+        _state.update(santa=_bitmap(os.path.join(HERE,'ny_santa@2x.png')),
                       n=0,count=0,blink=0.,next_flight=0.,check=_now()+2.,status=0.)
+        _sync_theme()
+
         tm=DispatcherTimer(DispatcherPriority.Background)
         tm.Interval=TimeSpan.FromMilliseconds(250)
         tm.add_Tick(_tick)
@@ -332,7 +507,6 @@ def start(force=False):
         items.Add(tm)
         ad.SetData(KEY,items)
         tm.Start()
-        _apply(_state['brushes'][0],_state['title'])
         _log(u'ON · '+VERSION)
         _tick(tm,None)
         return True
