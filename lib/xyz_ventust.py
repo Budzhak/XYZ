@@ -59,6 +59,7 @@ def side_of(c,key):
 
 
 def direction(cfg):
+    if '_axis' in cfg:return cfg['_axis']
     c=cfg['conn']
     end=side_of(c,'outlet')
     if end==CONN_SIDES[2]:
@@ -223,12 +224,13 @@ def pipe_parts(cfg):
         for p in pipe_layout(cfg,i,span):
             sign=1 if p['side']==0 else -1
             base=(sign*cfg['W']/2.,lo+p['y'],p['z']-cfg['H']/2.)
-            name=u'%s · %02d · %s · %s'%(cfg['inst'],i+1,sec['type'],p['role'])
+            flow,idx=section_source(cfg,i,INSTALL_TYPES.index(cfg['inst']))
+            name=u'%s · %02d · %s · %s'%(INSTALL_TYPES[flow],idx+1,sec['type'],p['role'])
             system='Sanitary' if p['role']==u'Дренаж' else 'DomesticColdWater' if sec['type']==u'Увлажнитель' else 'SupplyHydronic' if p['role']==u'Вход' else 'ReturnHydronic'
             yield dict(role='pipe',c=base,n=(sign,0,0),d=p['length'],diam=p['diam'],section=i,
                        name=name,system=system,inlet=p['role']==u'Вход')
 
-def checks(cfg):
+def checks(cfg,physical=False):
     errs, warns = [], []
     w,h,l = cfg['W'],cfg['H'],cfg['D']
     t = cfg['wall']
@@ -273,7 +275,7 @@ def checks(cfg):
         errs.append(u'Ток, мощность и масса не могут быть отрицательными.')
     if not cfg['model'] or not cfg['maker'] or any(ch in family_name(cfg) for ch in u'\\/:*?"<>|{}[];~\x60'):
         errs.append(u'Проверьте производителя и модель. Используйте допустимое имя файла.')
-    if not any(sec['type']==u'Вентилятор' for sec in cfg['sections']):
+    if not physical and not any(sec['type']==u'Вентилятор' for sec in cfg['sections']):
         warns.append(u'Нет вентилятора.')
     errs.extend(pipe_errors(cfg))
     return errs,warns
@@ -394,8 +396,9 @@ def ports(cfg):
         # Порядок приставок от корпуса наружу, даже для входа.
         modules=(('stub',),('flex',),('valve',),('valve','flex'),('flex','valve'))[p['kind']]
         depth=sum(200. if item=='valve' else 100. for item in modules)
+        flow,actual=port_source(cfg,key,0 if cfg['inst']==INSTALL_TYPES[0] else 1)
         yield dict(c=center,n=n,v=v,w=p['w'],h=p['h'],kind=p['kind'],depth=depth,
-                   modules=modules,supply=cfg['inst']==INSTALL_TYPES[0],inlet=key=='inlet')
+                   modules=modules,supply=flow==0,inlet=actual=='inlet')
 
 
 def offset(pt,vec,dist):
@@ -439,7 +442,7 @@ def solids_plan(cfg):
     if roof(cfg):
         out.append(dict(c=(0,0,hh-t/2.),u=(1,0,0),v=(0,1,0),n=(0,0,1),
                         a=2*(half-t),b=2*hl,holes=[(0,p['c'][1],p['w'],p['h']) for p in pp if p['n'][2]],d=t,role='end'))
-    for p in pp:
+    for end_key,p in zip(('inlet','outlet'),pp):
         first=len(out)
         def ring(start,end,thick,role):
             part=dict(c=offset(p['c'],p['n'],(start+end)/2.),u=(1,0,0),v=p['v'],n=p['n'],
@@ -472,7 +475,7 @@ def solids_plan(cfg):
             else:
                 ring(start,start+100,t,'stub')
                 start+=100.
-        for item in out[first:]:item['end_key']='inlet' if p['inlet'] else 'outlet'
+        for item in out[first:]:item['end_key']=end_key
     out.extend(pipe_parts(cfg))
     return out,spans
 
@@ -545,7 +548,8 @@ def panel_bounds(cfg,i,lo,hi,top=False,stack=False):
 
 def panel_lines(cfg,dy=0.,dz=0.,stack=False,cover=None):
     """Контуры панелей на обшивке, без изменения наружных габаритов."""
-    if not cfg.get('case_profile'):return
+    if not cfg.get('case_profile'):return []
+    result=[]
     hw,hh=cfg['W']/2.,cfg['H']/2.
     holes=[(p['c'][1],p['h']/2.+21.,p['w']/2.+21.) for p in ports(cfg) if p['n'][2]]
     for i,(sec,lo,hi) in enumerate(section_spans(cfg)):
@@ -554,7 +558,7 @@ def panel_lines(cfg,dy=0.,dz=0.,stack=False,cover=None):
         if b>-hh:edges.append(('L',l,b,r,b))
         if t<hh:edges.append(('L',l,t,r,t))
         for sign in (-1,1):
-            yield ((sign*(hw+.3),dy,dz),(sign,0,0),(0,1,0),(0,0,1),edges,i)
+            result.append(((sign*(hw+.3),dy,dz),(sign,0,0),(0,1,0),(0,0,1),edges,i))
         l,r,b,t=panel_bounds(cfg,i,lo,hi,True)
         if cover and max(lo+dy,cover[0])<min(hi+dy,cover[1]):continue
         # Вырезаем проходы под верхние присоединения и их фланцы.
@@ -570,7 +574,8 @@ def panel_lines(cfg,dy=0.,dz=0.,stack=False,cover=None):
                 if mid-h-start>=1.:edges.append(('L',start,x,mid-h,x))
                 start=max(start,mid+h)
             if r-start>=1.:edges.append(('L',start,x,r,x))
-        if edges:yield ((0.,dy,hh+dz+.3),(0,0,1),(0,1,0),(1,0,0),edges,i)
+        if edges:result.append(((0.,dy,hh+dz+.3),(0,0,1),(0,1,0),(1,0,0),edges,i))
+    return result
 
 
 def marks(cfg):
@@ -580,7 +585,9 @@ def marks(cfg):
         ln,ym=y1-y0-2*rim,(y0+y1)/2.
         st=SIGN_TYPES.get(sec['type'])
         if not st:continue
-        along=-direction(cfg) if sec['type']==u'Вентилятор' else 1
+        sense=direction(cfg)
+        if '_sources' in cfg and cfg['_sources'][i][0]==1:sense=-sense
+        along=-sense if sec['type']==u'Вентилятор' else 1
         u=(0,along,0)
         for sign in (-1,1):
             # Оставляем свободную полосу под штуцеры выше и ниже знака.
@@ -1127,6 +1134,40 @@ def recirc_opening(q):
 
 
 
+def plate_pair(a,b):
+    return all(len([s for s in q['sections'] if s['type']==HX])==1 and
+               any(s['type']==HX and s.get('hx',HX_KINDS[0])==HX_KINDS[0] for s in q['sections'])
+               for q in (a,b))
+
+def section_source(q,index,row):
+    return q['_sources'][index] if '_sources' in q else (row,index)
+
+def port_source(q,key,row):
+    return q['_ends'][key] if '_ends' in q else (row,key)
+
+def physical_rows(c):
+    # Редактор хранит цепочки по ходу потоков. Здесь собираем ярусы
+    # вдоль оси притока, без перестановки элементов в исходных цепочках.
+    a,b=c['tracks']
+    if not c.get('crossed'):return a,b
+    ia,ib=[next(i for i,s in enumerate(q['sections']) if s['type']==HX) for q in (a,b)]
+    def refs(flow,indices):return [(flow,i) for i in indices]
+    bottom=refs(1,range(len(b['sections'])-1,ib,-1))+refs(0,range(ia,len(a['sections'])))
+    top=refs(0,range(ia))+refs(1,range(ib,-1,-1))
+    out=[]
+    for base,sources,left,right in ((a,bottom,(1,'outlet'),(0,'outlet')),
+                                    (b,top,(0,'inlet'),(1,'inlet'))):
+        ends=dict(inlet=left,outlet=right)
+        conn={}
+        for key,(flow,actual) in ends.items():
+            raw=c['tracks'][flow]['conn']
+            conn[key]=dict(raw[actual],side=side_of(raw,actual))
+        conn['side']=conn['outlet']['side']
+        sections=[c['tracks'][flow]['sections'][i] for flow,i in sources]
+        out.append(dict(base,sections=sections,D=calc_length(sections),_sources=sources,
+                        _axis=direction(a),_ends=ends,conn=conn))
+    return out
+
 def pair_config(a,b):
     from copy import deepcopy
     a,b=deepcopy(a),deepcopy(b)
@@ -1135,28 +1176,42 @@ def pair_config(a,b):
     b['body']=BODY_TYPES[1]
     if all(side_of(b['conn'],key)==CONN_SIDES[2] for key in ('inlet','outlet')):
         b['conn']['roof_direction']=-direction(a)
+    # Перестановка плеч у общего центра не меняет крайних торцов корпуса.
     left=min(-anchor(q)-q['D']/2. for q in (a,b))
     right=max(-anchor(q)+q['D']/2. for q in (a,b))
-    return dict(inst=u'Приточно-вытяжная',body=a['body'],maker=a['maker'],model=a['model'],
+    result=dict(inst=u'Приточно-вытяжная',body=a['body'],maker=a['maker'],model=a['model'],
                 name=a['name'] or u'Приточно-вытяжная установка '+a['model'],
                 W=max(a['W'],b['W']),H=a['H']+b['H'],D=right-left,
                 shift=-(left+right)/2.,tracks=[a,b])
+    if plate_pair(a,b):result['crossed']=True
+    return result
 
 
 def layout(c):
-    a,b=c['tracks']
+    a,b=physical_rows(c)
     return [(a,c['shift']-anchor(a),-b['H']/2.),(b,c['shift']-anchor(b),a['H']/2.)]
 
 
 def pair_checks(c):
     errors,warnings=[],[]
     a,b=c['tracks']
-    for i,q in enumerate([a,b]):
-        prefix=[u'Приток · ',u'Вытяжка · '][i]
-        e,w=checks(q)
-        errors.extend(prefix+x for x in e)
+    crossed=c.get('crossed',False)
+    for i,q in enumerate(physical_rows(c)):
+        prefix=([u'Нижний ярус · ',u'Верхний ярус · '] if crossed else [u'Приток · ',u'Вытяжка · '])[i]
+        e,w=checks(q,crossed)
+        for msg in e:
+            if crossed and msg.startswith((u'Вход —',u'Выход —')):
+                flow,key=port_source(q,'inlet' if msg.startswith(u'Вход') else 'outlet',i)
+                msg=(u'Приток',u'Вытяжка')[flow]+(u' · вход' if key=='inlet' else u' · выход')+msg[msg.index(u' —'):]
+            errors.append(prefix+msg)
         warnings.extend(prefix+x for x in w)
-        if i==0 and roof(q):errors.append(u'Приток · над нижним рядом находится вытяжка. Выберите торцы.')
+        if i==0 and roof(q):errors.append(u'Нижний ярус · выберите торцевое присоединение под верхним рядом.')
+    if crossed:
+        for i,q in enumerate((a,b)):
+            prefix=(u'Приток · ',u'Вытяжка · ')[i]
+            if abs(q['D']-calc_length(q['sections'],q['overlap']))>.001:
+                errors.append(prefix+u'Проверьте длину по секциям.')
+            if not any(s['type']==u'Вентилятор' for s in q['sections']):warnings.append(prefix+u'Нет вентилятора.')
     xa,xb=([s for s in q['sections'] if s['type']==HX] for q in (a,b))
     if len(xa)!=len(xb) or len(xa)>1:
         errors.append(u'Укажите по одному рекуператору в каждом ряду или удалите оба.')
@@ -1175,8 +1230,8 @@ def pair_checks(c):
             errors.append(u'Рециркуляция — одна камера длиной от 100 мм на оба ряда.')
         if a['overlap'] or b['overlap'] or a['W']!=b['W']:
             errors.append(u'Для рециркуляции нужны одинаковая ширина рядов и нулевой напуск.')
-        positions=[shared_span(q,RC)[0]+dy for q,dy,dz in layout(c)]
-        if abs(positions[0]-positions[1])>.01:
+        spans=[(shared_span(q,RC),dy) for q,dy,dz in layout(c)]
+        if any(s is None for s,dy in spans) or abs((spans[0][0][0]+spans[0][1])-(spans[1][0][0]+spans[1][1]))>.01:
             errors.append(u'Совместите камеры рециркуляции в двух рядах. Переместите их вплотную к рекуператору.')
     if direction(a)==direction(b):errors.append(u'Выберите противоположные стороны выхода.')
     return errors,warnings
@@ -1197,6 +1252,10 @@ def pair_params(c):
                       (u'db_Рециркуляция_Длина',shared_span(a,RC)[1]-shared_span(a,RC)[0],'len'),
                       (u'db_Рециркуляция_Ширина проёма',opening[2],'len'),
                       (u'db_Рециркуляция_Длина проёма',opening[3],'len')])
+    lower,upper=physical_rows(c)
+    if c.get('crossed'):
+        for label,q in ((u'Нижний',lower),(u'Верхний',upper)):
+            pairs.append((u'db_Длина · '+label+u' ярус',q['D'],'len'))
     keys=(u'db_Состав секций',u'db_Вход установки',u'db_Выход установки')
     pairs=[p for p in pairs if p[0] not in keys]
     for i,q in enumerate((a,b)):
@@ -1204,8 +1263,13 @@ def pair_params(c):
         subset,ww=param_plan(q)
         if i:warns.extend(ww)
         for k,val,kind in subset:
-            if i==0 and k.startswith(u'db_Рама_'):pairs.append((k,val,kind))
-            if k in keys:pairs.append((k+u' · '+label,val,kind))
+            if i==0 and k.startswith(u'db_Рама_'):
+                if k==u'db_Рама_Длина':val=frame_dims(lower)[0]
+                pairs.append((k,val,kind))
+            if k in keys:
+                if c.get('crossed') and k!=keys[0]:
+                    val+=u', верхний ярус' if k==keys[1] else u', нижний ярус'
+                pairs.append((k+u' · '+label,val,kind))
         pairs.append((u'db_Длина · '+label,q['D'],'len'))
     return pairs,warns
 
@@ -1214,6 +1278,12 @@ def pair_solids(c):
     parts=[]
     for row,(q,y,z) in enumerate(layout(c)):
         solids,_=solids_plan(q)
+        if c.get('crossed'):
+            # У пластинчатого блока нет глухой перегородки между ярусами.
+            lo,hi=shared_span(q,HX)
+            zmid=(1 if row==0 else -1)*(q['H']-q['wall'])/2.
+            solids=[p for p in solids if not (p['role']=='body' and abs(p['c'][2]-zmid)<.001
+                    and abs(p['c'][1]-(lo+hi)/2.)<.001 and abs(p['d']-q['wall'])<.001)]
         opening=recirc_opening(q)
         if opening:
             _,mid,w,l=opening
@@ -1236,6 +1306,12 @@ def pair_solids(c):
                     blade['role']='rcInside'
                     solids.append(blade)
         for item in solids:
+            if 'end_key' in item:
+                flow,key=port_source(q,item['end_key'],row)
+                item['end_key']=key
+                item['flow']=flow
+            if item['role']=='pipe':
+                item['flow'],item['section']=section_source(q,item['section'],row)
             item['row']=row
             for obj in [item]+([item['port']] if 'port' in item else []):
                 obj['c']=offset(obj['c'],(0,y,z),1.)
