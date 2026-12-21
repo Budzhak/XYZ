@@ -560,6 +560,28 @@ except Exception:
 
 def _ensure_panel(*args):
     try:
+        if not _done.get('cleanup'):
+            _done['cleanup'] = True
+            # Старые копии расширения — в бэкап, ВНЕ папки Extensions (db, 21.12.2026):
+            # на ПК Глаголево там лежит «ХУЙ.extension» (панели «Залупу», «ХОЧУ», «XXL»),
+            # из-за него в ленте оставалась старая раскладка панели «Оформить».
+            # Делаем по таймеру (через несколько секунд после старта сессии), чтобы
+            # папку не читали в этот момент другие расширения.
+            try:
+                sys.modules.pop('xyz_selfupdate', None)
+                import xyz_selfupdate
+                _moved = xyz_selfupdate.cleanup_stale_extensions(_here)
+                if _moved:
+                    _log('cleanup: убраны старые копии расширения: %s'
+                         % ', '.join(_moved))
+                    # убрана ЗАГРУЖЕННАЯ папка (имя оканчивается на .extension) —
+                    # её вкладка останется в ленте до пересборки сессии
+                    for _n in _moved:
+                        if _n.lower().endswith('.extension'):
+                            xyz_selfupdate.reload_pyrevit(8.0)
+                            break
+            except Exception:
+                _log('cleanup: ' + traceback.format_exc())
         import xyz_panel
         # по таймеру пересборку сессии не просим — инженер работает
         if xyz_panel.ensure(__revit__, allow_reload=False) != 0:
