@@ -28,9 +28,7 @@ _changed, _msg = xyz_selfupdate.update(_ext, force=True, hard=True)
 _ver = xyz_selfupdate.version(_ext)
 
 if _changed:
-    # код обновился — перезагружаем сессию pyRevit, чтобы подхватились и кнопки
-    xyz_selfupdate.reload_pyrevit(2.0)
-    _text = u'Плагин обновлён (%s).\n\nВерсия: %s\n\nСейчас перезагрузится pyRevit.' % (_msg, _ver)
+    _text = u'Плагин обновлён (%s).\n\nВерсия: %s\n\nИзменения ленты появятся при следующем запуске Revit или ручном Reload.' % (_msg, _ver)
 else:
     _text = u'Обновление не потребовалось.\n\n%s\nВерсия: %s' % (_msg, _ver)
 

@@ -10,7 +10,7 @@
 
 Что делает модуль:
   * сверяет состав живой панели с ожидаемым (GROUPS = бандл);
-  * если состав старый — пишет в лог и просит pyRevit пересобрать сессию;
+  * если состав старый — пишет в журнал;
   * обновляет значки и подсказки кнопок на живой панели (тексты берутся из
     bundle.yaml — Reload сам их не обновляет);
   * ставит панель на прежнее место — сразу после «Разнести».
@@ -620,46 +620,6 @@ def _live_panel(app):
     return current, _names_of(current)
 
 
-RELOAD_STAMP = os.path.join(os.path.expanduser('~'), 'AppData', 'Roaming',
-                            'pyRevit', 'zb_panel_reload.txt')
-
-
-def _ask_reload():
-    """Попросить pyRevit пересобрать сессию (состав панели «Оформить»).
-
-    Плагин не может создать панель на вкладке pyRevit, поэтому состав
-    обновляет только сам pyRevit. Просим один раз на каждую новую версию
-    кода (смотрим на метку последнего обновления) — иначе сессия
-    пересобиралась бы сама бесконечно.
-    """
-    upd = 0.0
-    try:
-        import xyz_selfupdate
-        upd = float(open(xyz_selfupdate.STAMP_OK).read().strip() or 0)
-    except Exception:
-        upd = 0.0
-    try:
-        last = float(open(RELOAD_STAMP).read().strip() or 0)
-    except Exception:
-        last = 0.0
-    if last and last >= upd:
-        return False
-    try:
-        import io as _io
-        with _io.open(RELOAD_STAMP, 'w', encoding='utf-8') as f:
-            f.write(u'%f' % time.time())
-    except Exception:
-        pass
-    try:
-        import xyz_selfupdate
-        xyz_selfupdate.reload_pyrevit(6.0)
-        _log(u'панель устарела — прошу пересобрать сессию pyRevit')
-        return True
-    except Exception as ex:
-        _log(u'пересборку сессии не попросил: %s' % ex)
-        return False
-
-
 def _adw_id(rp):
     """Адрес панели из AdWindows (у Revit RibbonPanel в 2025 нет Id).
 
@@ -711,7 +671,7 @@ def _composition(app):
     return u'\n'.join(lines)
 
 
-def ensure(uiapp, allow_reload=True):
+def ensure(uiapp, allow_reload=False):
     """Обёртка: любая ошибка — в журнал (панель и облако), а не наружу.
 
     Раньше исключение из проверки поднималось в startup.py, где его ловили и
@@ -719,22 +679,19 @@ def ensure(uiapp, allow_reload=True):
     не проверяется (21.12.2026, ПК Глаголево).
     """
     try:
-        return _ensure(uiapp, allow_reload)
+        return _ensure(uiapp)
     except Exception:
         _log(u'ошибка проверки панели: %s' % traceback.format_exc())
         return 0
 
 
-def _ensure(uiapp, allow_reload=True):
+def _ensure(uiapp):
     """Проверить панель «Оформить»: состав, значки, подсказки, место на ленте.
 
     Панель родная (создаёт её pyRevit из бандла), поэтому состав задаёт
     XYZ.tab/Annotate2.panel/bundle.yaml. Если состав не совпадает с
-    ожидаемым — панель собрана из старой версии: сообщаем в лог и просим
-    пересобрать сессию pyRevit (Reload), вручную состав не меняется.
-
-    allow_reload=False — не просить пересборку (вызов по таймеру, во время
-    работы инженера перезагружать сессию нельзя).
+    ожидаемым, записываем различия в журнал. Аргумент allow_reload
+    оставлен в ensure для совместимости со старым startup.py.
     """
     _selfcheck()
     u = _uiapp(uiapp)
@@ -773,8 +730,6 @@ def _ensure(uiapp, allow_reload=True):
             _log(u'панель «%s» устарела: нет кнопок %s, лишние %s'
                  % (TITLE, missing, extra))
             _cloud_report(_composition(uiapp))
-            if allow_reload:
-                _ask_reload()
             return -1
         return len(expected)
     # панели пока нет — pyRevit соберёт её сам (следующий тик всё поправит)

@@ -25,9 +25,7 @@
   * папки панелей, которых больше нет в layout вкладки, убираются тем же
     способом (clean_obsolete_panels) — иначе остаётся вторая панель с тем же
     заголовком;
-  * после успешного обновления pyRevit перезагружается сам
-    (sessionmgr.reload_pyrevit) — новый код вступает в силу сразу, второе
-    нажатие Reload не нужно;
+  * изменения состава ленты применяются при следующей штатной загрузке pyRevit;
   * троттлинг 10 минут убран: он глотал первое нажатие Reload. Теперь пауза
     90 секунд, и штамп ставится только после успеха — после ошибки (нет сети)
     повторить можно сразу.
@@ -76,37 +74,6 @@ SKIP_DIRS = ('.git', '__pycache__', 'zb_tmp', 'zb_backup')
 # не возвращаются на место (иначе на ПК с правками новая логика не доедет
 # никогда). Копия инженера остаётся рядом — <файл>.local.bak
 SELF_FILES = ('lib/xyz_selfupdate.py', 'startup.py', 'lib/xyz_panel.py')
-
-# Флаги пересборки сессии pyRevit живут в AppDomain, а не в модуле: модуль
-# переимпортируется (cleanup делает sys.modules.pop), и флаг в модуле
-# обнулялся — вторая пересборка всё равно запрашивалась, и инженер выключал
-# Revit (db, 21.12.2026).
-try:
-    from System import AppDomain
-except Exception:
-    AppDomain = None
-RELOAD_PENDING_KEY = 'xyz_reload_pending_v1'   # пересборка уже запланирована
-LAST_RELOAD_KEY = 'xyz_last_reload_v1'         # когда была последняя пересборка
-
-
-def _domain_get(key):
-    """Значение из AppDomain (None, если AppDomain недоступен)."""
-    if AppDomain is None:
-        return None
-    try:
-        return AppDomain.CurrentDomain.GetData(key)
-    except Exception:
-        return None
-
-
-def _domain_set(key, value):
-    """Записать значение в AppDomain (ошибка — не критична)."""
-    if AppDomain is None:
-        return
-    try:
-        AppDomain.CurrentDomain.SetData(key, value)
-    except Exception:
-        pass
 
 
 def _log(msg):
@@ -1261,110 +1228,7 @@ def state():
     return u'auto_update=%s, пауза=%d с, версия=%s' % (val, MIN_INTERVAL, version())
 
 
-_reload_state = {'pending': False}   # пересборка сессии уже запланирована
-
-
-def reload_pending():
-    """Запланирована ли уже пересборка сессии pyRevit.
-
-    Чтобы не пересобирать сессию дважды подряд (инженер работает — лента
-    прыгает, 21.12.2026): если пересборка уже в очереди, новую не просим.
-    Флаг лежит в AppDomain — модуль переимпортируется, и флаг в модуле
-    обнулялся бы (вторая пересборка всё равно уходила).
-    """
-    v = _domain_get(RELOAD_PENDING_KEY)
-    if v is not None:
-        return bool(v)
-    return bool(_reload_state.get('pending'))
-
-
-def reload_recent(seconds=120):
-    """Была ли пересборка сессии недавно (в пределах seconds назад).
-
-    После пересборки лента уже собрана заново — вторую в очередь не ставим:
-    инженер не должен видеть, как лента прыгает дважды подряд.
-    """
-    ts = _domain_get(LAST_RELOAD_KEY)
-    try:
-        if ts is None:
-            return False
-        return (time.time() - float(ts)) < float(seconds)
-    except Exception:
-        return False
-
-
-def reload_pyrevit(delay_s=6.0):
-    """Перезагрузить сессию pyRevit (как кнопка Reload) — с небольшой задержкой,
-    чтобы текущая загрузка успела завершиться.
-
-    Способы (по очереди, пока не сработает): sessionmgr.reload_pyrevit() —
-    штатная перезагрузка; sessionmgr.execute_command('...reload') — та же
-    команда кнопкой; sessionmgr.load_session() — нижний уровень.
-    """
-    try:
-        from pyrevit.loader import sessionmgr
-    except Exception:
-        _log('reload: нет pyrevit.loader.sessionmgr')
-        return False
-    try:
-        from System import TimeSpan
-        try:
-            from System.Windows.Forms import Timer as WinFormsTimer
-        except Exception:
-            WinFormsTimer = None
-        if WinFormsTimer is not None:
-            timer = WinFormsTimer()
-            timer.Interval = int(delay_s * 1000)
-        else:
-            from System.Windows.Threading import DispatcherTimer
-            timer = DispatcherTimer()
-            timer.Interval = TimeSpan.FromSeconds(delay_s)
-        state = {'done': False}
-        _reload_state['pending'] = True
-        _domain_set(RELOAD_PENDING_KEY, True)
-
-        def _do(*args):
-            if state['done']:
-                return
-            state['done'] = True
-            _reload_state['pending'] = False
-            _domain_set(RELOAD_PENDING_KEY, False)
-            _domain_set(LAST_RELOAD_KEY, time.time())
-            try:
-                timer.Stop()
-            except Exception:
-                pass
-            ok = False
-            try:
-                _log('reload: перезагружаю сессию pyRevit')
-                sessionmgr.reload_pyrevit()
-                ok = True
-                _log('reload: reload_pyrevit() выполнен')
-            except Exception:
-                _log('reload: reload_pyrevit не сработал: ' + traceback.format_exc())
-            if not ok:
-                try:
-                    sessionmgr.execute_command('pyrevitcore_pyrevit_pyrevit_tools_reload')
-                    ok = True
-                    _log('reload: execute_command(reload) выполнен')
-                except Exception:
-                    _log('reload: execute_command не сработал: ' + traceback.format_exc())
-            if not ok:
-                try:
-                    sessionmgr.load_session()
-                    ok = True
-                    _log('reload: load_session() выполнен')
-                except Exception:
-                    _log('reload: load_session не сработал: ' + traceback.format_exc())
-
-        timer.add_Tick(_do)
-        timer.Start()
-        _log('reload: запланирован через %.1f с' % delay_s)
-        return True
-    except Exception:
-        # таймер не запустился — снимаем флаг, иначе пересборку сессии
-        # никто не закажет (cleanup будет ждать её вечно)
-        _reload_state['pending'] = False
-        _domain_set(RELOAD_PENDING_KEY, False)
-        _log('reload: ' + traceback.format_exc())
-        return False
+def reload_pyrevit(delay_s=0):
+    """Совместимость со старыми командами. Только штатная загрузка из Revit."""
+    _log('Состав ленты обновится при следующем запуске Revit или ручном Reload.')
+    return False

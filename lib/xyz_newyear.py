@@ -7,7 +7,7 @@ from System import AppDomain, TimeSpan
 from System.Collections import ArrayList
 from System.Diagnostics import Stopwatch
 from System.IO import FileStream, FileMode, FileAccess, FileShare
-from System.Windows import Rect, Point, PresentationSource, Duration
+from System.Windows import Rect, Point, PresentationSource, Duration, Visibility
 from System.Windows.Documents import Adorner, AdornerLayer
 from System.Windows.Media import (DrawingBrush, DrawingGroup, SolidColorBrush, Color,
                                   Pen, RectangleGeometry, VisualTreeHelper)
@@ -19,7 +19,7 @@ except (ImportError, IOError):
 from System.Windows.Media import (ImageBrush, TileMode, BrushMappingMode, AlignmentX,
                                   AlignmentY, Stretch, TranslateTransform)
 from System.Windows.Media.Imaging import BitmapImage, BitmapCacheOption
-from System.Windows.Media.Animation import DoubleAnimation
+from System.Windows.Media.Animation import DoubleAnimation, FillBehavior
 from System.Windows.Threading import DispatcherTimer, DispatcherPriority
 from Autodesk.Windows import ComponentManager
 import xyz_settings
@@ -30,7 +30,7 @@ KEY='db_newyear_timers'
 WATCH_KEY='db_newyear_watch'
 WIN_KEY='db_newyear_santa_win'
 ICONS_KEY='db_newyear_icon_sources'
-VERSION=u'2.3 / 21.12.2026'
+VERSION=u'2.4 / 21.12.2026'
 SANTA_EVERY_S=60
 SANTA_FLIGHT_S=8.
 BLINK_S=1.
@@ -347,16 +347,25 @@ class SleighAdorner(Adorner):
         Adorner.__init__(self, ribbon)
         self.IsHitTestVisible = False
         self.Focusable = False
+        self.render_failed = False
         self.bitmap = _state['santa']
         self.motion = TranslateTransform(-152., 0.)
 
     def OnRender(self, dc):
-        size = self.AdornedElement.RenderSize
-        dc.PushClip(RectangleGeometry(Rect(0., 0., size.Width, size.Height)))
-        dc.PushTransform(self.motion)
-        dc.DrawImage(self.bitmap, Rect(0., 0., 152., 39.))
-        dc.Pop()
-        dc.Pop()
+        # OnRender вызывается самим WPF, за пределами обработчика таймера.
+        try:
+            size = self.AdornedElement.RenderSize
+            dc.PushClip(RectangleGeometry(Rect(0., 0., size.Width, size.Height)))
+            try:
+                dc.PushTransform(self.motion)
+                try:
+                    dc.DrawImage(self.bitmap, Rect(0., 0., 152., 39.))
+                finally:
+                    dc.Pop()
+            finally:
+                dc.Pop()
+        except Exception:
+            self.render_failed = True
 
 
 def _close():
@@ -366,9 +375,13 @@ def _close():
     ad.SetData(WIN_KEY, None)
     try:
         if isinstance(flight, Adorner):
+            flight.Visibility = Visibility.Collapsed
             layer = VisualTreeHelper.GetParent(flight)
             if isinstance(layer, AdornerLayer):
                 layer.Remove(flight)
+            motion = getattr(flight, 'motion', None)
+            if motion is not None:
+                motion.BeginAnimation(TranslateTransform.XProperty, None)
         elif hasattr(flight, 'IsOpen'):
             # Первый Reload с предыдущей версии мог застать открытый Popup.
             flight.IsOpen = False
@@ -417,8 +430,11 @@ def fly_santa(*args):
     ad.SetData(WIN_KEY, flight)
     try:
         layer.Add(flight)
-        flight.motion.BeginAnimation(TranslateTransform.XProperty,
-            DoubleAnimation(-152., width, Duration(TimeSpan.FromSeconds(SANTA_FLIGHT_S))))
+        run = DoubleAnimation(-152., width, Duration(TimeSpan.FromSeconds(SANTA_FLIGHT_S)))
+        # По истечении времени WPF сам возвращает сани за левую границу
+        # даже при задержке тика из-за занятого UI-потока.
+        run.FillBehavior = FillBehavior.Stop
+        flight.motion.BeginAnimation(TranslateTransform.XProperty, run)
         _state['width'] = width
     except Exception:
         _close()
@@ -461,13 +477,17 @@ def _tick(sender,event):
 
         flight = ad.GetData(WIN_KEY)
         if flight is not None:
+            if flight.render_failed:
+                _close()
+                _state['next_flight'] = float('inf')
+                _log(u'Ошибка отрисовки. Пролёты отключены до следующего включения.')
+                return
             elapsed = now - _state['flight']
             if (not visible or elapsed >= SANTA_FLIGHT_S or src != _state['source']
                     or abs(rib.ActualWidth - _state['width']) > 2.
                     or VisualTreeHelper.GetParent(flight) is None):
                 _close()
-                if elapsed < SANTA_FLIGHT_S:
-                    _state['next_flight'] = now + 1.
+                _log(u'Дед Мороз · слой снят через %.1f с' % elapsed)
             elif not _state['proof'] and elapsed >= 1.:
                 x = flight.motion.X
                 if flight.IsVisible and 0 < x < rib.ActualWidth:
@@ -494,6 +514,10 @@ def _tick(sender,event):
 
 def start(force=False):
     stop()
+    # При переходе со старого XYZ его startup.py мог поставить Reload в очередь.
+    if ad.GetData('xyz_reload_pending_v1'):
+        _log(u'Оформление отложено до завершения старой перезагрузки.')
+        return False
     if not (force or is_on()):return False
     try:
         _state.update(santa=_bitmap(os.path.join(HERE,'ny_santa@2x.png')),

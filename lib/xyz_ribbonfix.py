@@ -10,8 +10,6 @@ Reload pyRevit не пересоздаёт элементы ленты, а пе�
 Здесь после каждой загрузки сессии:
   * кнопки «Оформить» приводятся к бандлу (имя кнопки -> класс в сборке);
   * панели, целиком привязанные к прошлой сборке, убираются с ленты;
-  * если вкладка «XYZ» осталась пустой (панелей нет или они все скрыты) —
-    лента пересобирается перезагрузкой сессии pyRevit (один раз за сессию);
   * состояние ленты пишется в журнал, а при поломке — ещё и в общую облачную
     папку, чтобы состояние ПК Глаголево было видно без переписки.
 
@@ -35,7 +33,6 @@ DIAG_PATH = os.path.join(os.environ.get('APPDATA', u'.'), u'pyRevit',
                          u'zb_ribbon.log')
 # общая папка на обоих ПК: туда кладём снимок ленты, если она поломалась
 CLOUD_DIR = u'D:\\Yandex.Disk\\REVIT\\Приложения и плагины\\pyRevit\\_status'
-RELOAD_FLAG = 'xyz_ribbonfix_reloaded'
 
 # Ожидаемая привязка кнопок панели «Оформить»: имя кнопки -> класс в сборке.
 EXPECTED = {
@@ -451,22 +448,6 @@ def _cloud_dump(text, reason):
         pass
 
 
-def _reload_once():
-    """Одна перезагрузка сессии pyRevit за сессию — чтобы лента собралась заново."""
-    try:
-        from System import AppDomain
-        if AppDomain.CurrentDomain.GetData(RELOAD_FLAG) is not None:
-            return False
-        AppDomain.CurrentDomain.SetData(RELOAD_FLAG, True)
-        import xyz_selfupdate
-        xyz_selfupdate.reload_pyrevit(8.0)
-        _log(u'лента пуста — перезагружаю сессию pyRevit')
-        return True
-    except Exception:
-        _log(u'reload: ' + traceback.format_exc())
-        return False
-
-
 def repair(uiapp):
     """Привести ленту в порядок. Возвращает список сделанного."""
     done = []
@@ -552,12 +533,9 @@ def repair(uiapp):
         if _drop_panel(p):
             done.append(u'убрана панель из прошлой сборки')
 
-    # 4) вкладка должна быть живой: если панелей нет — пересобрать ленту
+    # Снимок для диагностики, в том числе при временно пустой ленте.
     try:
-        text, broken, visible, minimized = dump(u'repair', panels)
-        if broken and visible == 0 and not minimized:
-            if _reload_once():
-                done.append(u'лента была пуста — перезагружена сессия pyRevit')
+        dump(u'repair', panels)
     except Exception:
         _log(u'dump: ' + traceback.format_exc())
     return done

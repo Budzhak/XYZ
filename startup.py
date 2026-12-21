@@ -66,18 +66,22 @@ _log('dir: ' + repr(_here))
 
 # ------------------------------------------------------------------
 # Самообновление плагина (db, 15.12.2026; переделано 21.12.2026).
-# Reload в pyRevit сам код расширения с GitHub не тянет, поэтому пользователи
-# после «Обновить расширение» всё равно оставались на старой версии без
-# новогоднего оформления и со старой панелью «Оформить». Здесь обновляемся
-# сами: код с GitHub, старые папки панелей — в бэкап и прочь, затем сессия
-# pyRevit пересобирается сама (без второго нажатия Reload).
+# Файлы получаем при загрузке. Состав ленты применит сам pyRevit
+# при следующем штатном запуске или ручном Reload.
 # Настройка xyz_settings 'auto_update' = False — отключить.
 # ------------------------------------------------------------------
-_UPDATED = False
 try:
     _lib = os.path.join(_here, 'lib')
     if _lib not in sys.path:
         sys.path.append(_lib)
+    # Снять предыдущий слой до файловых операций и загрузки новых модулей.
+    try:
+        from System import AppDomain as _Domain
+        if _Domain.CurrentDomain.GetData('db_newyear_timers') is not None:
+            import xyz_newyear
+            xyz_newyear.stop()
+    except Exception:
+        _log('newyear cleanup: ' + traceback.format_exc())
     sys.modules.pop('xyz_selfupdate', None)
     import xyz_selfupdate
     _changed, _msg = xyz_selfupdate.update(_here)
@@ -89,9 +93,6 @@ try:
         for _m in ('xyz_settings', 'xyz_newyear', 'xyz_forms', 'xyz_ctxpanel',
                    'xyz_elev_marks', 'xyz_airbal', 'xyz_legend'):
             sys.modules.pop(_m, None)
-        # Старые копии расширения убираем СЕЙЧАС, до пересборки: вкладка
-        # старой копии исчезнет при этой же пересборке — вторая не нужна
-        # (db, 21.12.2026: инженер выключал Revit из-за прыгающей ленты).
         try:
             _moved = xyz_selfupdate.cleanup_stale_extensions(_here)
             if _moved:
@@ -99,11 +100,7 @@ try:
                      % ', '.join(_moved))
         except Exception:
             _log('cleanup: ' + traceback.format_exc())
-        # и перезагружаем сессию pyRevit — тогда новый код и новая панель
-        # вступят в силу сразу, без второго нажатия Reload (задержка — чтобы
-        # лента успела собраться; 15 с)
-        xyz_selfupdate.reload_pyrevit(15.0)
-        _UPDATED = True
+        _log('Файлы обновлены. Состав ленты применится при следующем запуске или ручном Reload.')
 except Exception:
     _log('selfupdate: ' + traceback.format_exc())
 
@@ -558,9 +555,7 @@ except Exception:
 
 
 # ------------------------------------------------------------------
-# Новый год (db, 07.11.2026): фон панелей со снежинками, ёлочками и мигающей гирляндой,
-# раз в минуту над лентой пролетает Дед Мороз. Сам включается 15.12–15.01 (lib/xyz_newyear.py).
-# Значки кнопок не меняются.
+# Оформление вкладки XYZ. Старую анимацию останавливаем при смене сессии.
 # ------------------------------------------------------------------
 try:
     sys.modules.pop('xyz_newyear', None)
@@ -572,21 +567,11 @@ except Exception:
 # ------------------------------------------------------------------
 # Панель «Оформить» (db, 19.12.2026).
 # Панель родная: её создаёт pyRevit из бандла XYZ.tab/Annotate2.panel.
-# Reload обновляет тексты/иконки уже созданных кнопок, но состав панели
-# меняется только пересборкой сессии pyRevit. Плагин сверяет состав с
-# бандлом и, если панель старая, просит pyRevit пересобраться
-# (lib/xyz_panel.py). Здесь же — значки, подсказки и место панели на ленте.
-# Если код только что обновился — не трогаем: через 8 с сессия
-# пересоберётся и панель встанет свежей.
-# ------------------------------------------------------------------
-if _UPDATED:
-    _log('panel: код обновлён — проверяем панель, пересборку не просим')
-else:
-    _log('panel: проверяем панель')
+# Проверяем состав без перезапуска сессии из таймера.
 try:
     sys.modules.pop('xyz_panel', None)
     import xyz_panel
-    _np = xyz_panel.ensure(__revit__, allow_reload=not _UPDATED)
+    _np = xyz_panel.ensure(__revit__)
     _log('panel: %s' % _np)
 except Exception:
     _log('panel: ' + traceback.format_exc())
@@ -608,27 +593,11 @@ def _ensure_panel(*args):
                 if _moved:
                     _log('cleanup: убраны старые копии расширения: %s'
                          % ', '.join(_moved))
-                    # убрана ЗАГРУЖЕННАЯ папка (имя оканчивается на .extension) —
-                    # её вкладка останется в ленте до пересборки сессии.
-                    # Если пересборка уже запланирована (обновление кода) — своей
-                    # не просим: сессия пересобирается один раз, а не два.
-                    for _n in _moved:
-                        if _n.lower().endswith('.extension'):
-                            if xyz_selfupdate.reload_pending():
-                                _log('cleanup: пересборка сессии уже запланирована — '
-                                     'жду её')
-                            elif xyz_selfupdate.reload_recent(120):
-                                _log('cleanup: пересборка была недавно — '
-                                     'вторую не прошу')
-                            else:
-                                xyz_selfupdate.reload_pyrevit(8.0)
-                                _log('cleanup: прошу пересобрать сессию pyRevit')
-                            break
             except Exception:
                 _log('cleanup: ' + traceback.format_exc())
         import xyz_panel
         # по таймеру пересборку сессии не просим — инженер работает
-        if xyz_panel.ensure(__revit__, allow_reload=False) != 0:
+        if xyz_panel.ensure(__revit__) != 0:
             _done['panel'] = True
     except Exception:
         _log('panel tick: ' + traceback.format_exc())
