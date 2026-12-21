@@ -684,10 +684,12 @@ def _composition(app):
             pid = rp.Id
         except Exception:
             continue
-        if nm != TITLE:
-            continue
         lines.append(u'ПАНЕЛЬ %r id=%r' % (nm, pid))
-        for it in rp.GetItems():
+        try:
+            items = rp.GetItems()
+        except Exception:
+            items = []
+        for it in items:
             try:
                 lines.append(u'   - %s | %s | %s'
                              % (it.Name, it.ClassName, it.AssemblyName))
