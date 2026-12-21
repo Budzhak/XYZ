@@ -56,7 +56,7 @@ Hover over a button to see its tooltip. Button titles and tooltips are available
 | | Tested on |
 |---|---|
 | Revit | **2025.4** |
-| pyRevit | **6.1.0**, **7.0.0** (7.0.0.26278) |
+| pyRevit | **6.1.0**, **7.0.0** (7.0.0.26278), **7.1.0** (7.1.0.26319) |
 | UI language | English, Russian (follows pyRevit) |
 | Templates | ADSK shared parameters, our own `db_*` parameters |
 
@@ -68,15 +68,33 @@ Hover over a button to see its tooltip. Button titles and tooltips are available
 
 ## Installation
 
-### 1. pyRevit 6.1.0 or 7.0.0
+### 1. pyRevIt 7.1.0 (recommended)
 
-Close Revit, download and run the installer (pyRevit 7 — see [pyRevit releases](https://github.com/pyrevitlabs/pyRevit/releases)):
+Close Revit, download and run the installer — pyRevit **7.1.0** (7.1.0.26319):
+- [pyRevit_7.1.0.26319_signed.exe](https://github.com/pyrevitlabs/pyRevIt/releases/download/v7.1.0.26319%2B1907/pyRevit_7.1.0.26319_signed.exe) — regular per-user install;
+- [pyRevit_7.1.0.26319_admin_signed.exe](https://github.com/pyrevitlabs/pyRevIt/releases/download/v7.1.0.26319%2B1907/pyRevit_7.1.0.26319_admin_signed.exe) — all-users install;
+- all files of this version — on the [7.1.0 release page](https://github.com/pyrevitlabs/pyRevIt/releases/tag/v7.1.0.26319%2B1907).
+
+Older versions, if 7.1.0 does not fit:
 - [pyRevit_6.1.0.26047_signed.exe](https://github.com/pyrevitlabs/pyRevit/releases/download/v6.1.0.26047%2B2255/pyRevit_6.1.0.26047_signed.exe) — regular per-user install;
 - all files of this version — on the [6.1.0 release page](https://github.com/pyrevitlabs/pyRevit/releases/tag/v6.1.0.26047%2B2255).
 
 Start Revit — the **pyRevit** tab appears on the ribbon.
 
-### 2. XYZ — from the Git URL
+### 2. XYZ — from the pyRevIt extension list
+
+**In pyRevIt 7.1.0 XYZ is listed in the extension catalogue — install it from there with one click.** No Git URL to paste, no ZIP archive to download, no console commands.
+
+1. Start Revit.
+2. On the ribbon: **pyRevIt → Extensions**.
+3. Find **XYZ** in the list and click **Install Extension**.
+4. Done — the **XYZ** tab appears on the ribbon. If Revit was already open, **pyRevit → Reload** is enough.
+
+> [!NOTE]
+> If you installed XYZ manually before, close Revit and delete the old folder `%APPDATA%\pyRevIt\Extensions\XYZ.extension` first — otherwise you get two XYZ tabs.
+
+**For pyRevIt 6.1.0 and 7.0.0 (if 7.1.0 is not there yet)** — the old way, from the Git URL:
+
 
 1. Close Revit.
 2. Press **Win + R**, type `cmd`, press Enter.
@@ -89,10 +107,7 @@ Start Revit — the **pyRevit** tab appears on the ribbon.
 > [!NOTE]
 > XYZ will be listed in pyRevit's extension catalogue (pyRevit → **Extensions**) starting with **pyRevit 7.1** — then it can be installed from there with one **Install Extension** click. Until then, use the Git URL as above.
 
-> [!NOTE]
-> If you installed XYZ manually before, close Revit and delete the old folder `%APPDATA%\pyRevit\Extensions\XYZ.extension` first.
-
-**Fallback — manually:** download the [v1.0 release](https://github.com/Budzhak/XYZ/releases/tag/v1.0) archive or, at the top of this page, **Code → Download ZIP**; unpack it into `%APPDATA%\pyRevit\Extensions\`, rename the folder (`XYZ-main` or `XYZ-1.0`) to `XYZ.extension`, then pyRevit → **Reload**.
+**Fallback — manually (older pyRevIt versions):** download the [v1.0 release](https://github.com/Budzhak/XYZ/releases/tag/v1.0) archive or, at the top of this page, **Code → Download ZIP**; unpack it into `%APPDATA%\pyRevit\Extensions\`, rename the folder (`XYZ-main` or `XYZ-1.0`) to `XYZ.extension`, then pyRevit → **Reload**.
 
 ### 3. Tab position
 
@@ -186,6 +201,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 
 | Date | What |
 |---|---|
+| 21.12.2026 | **XYZ is in the pyRevIt 7.1.0 extension list** — install with one click (pyRevIt → **Extensions** → XYZ → Install Extension): no Git URL to paste, no ZIP archive, no commands |
 | 10 Nov 2026 | new button [Declutter Tags](docs/Кнопки/Марки%20без%20наездов.md); [Straight Leader](docs/Кнопки/Прямая%20выноска.md): a click beyond the segment end still gives a straight leader; [Space Volumes](docs/Кнопки/Объёмы.md): a new shared parameter shows up in the list at once |
 | Nov 2026 | [Screen Recorder](docs/Кнопки/Запись.md) button (Exchange panel); pyRevit 7.0.0 support |
 | 28 Oct 2026 | new button [Fabrication Sketch](docs/Кнопки/Эскиз.md) |
