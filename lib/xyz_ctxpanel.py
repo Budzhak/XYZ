@@ -18,15 +18,17 @@ clr.AddReference('PresentationCore')
 from System.Windows.Input import ICommand
 import Autodesk.Windows as aw
 from Autodesk.Revit.UI import RevitCommandId
+from Autodesk.Revit import DB
 
 PANEL_ID = u'XYZ_ctx'
 TAB_ID = u'Modify'
 XYZ_TAB = u'XYZ'
 # какие кнопки (окончание Id «...%<папка кнопки>»), по порядку
-BUTTONS = (u'Analis', u'WhoFilter', u'TypeFilter', u'MEPAlign', u'Align', u'Cut3D')
+BUTTONS = (u'Analis', u'WhoFilter', u'TypeFilter', u'MEPAlign', u'Align', u'LinkOpacity', u'Cut3D')
 # кнопки только для 3D-вида (db 06.11.2026: «Подрезать 3D» на планах не нужна)
 VIEW3D_ONLY = (u'Cut3D',)
 VA_KEY = u'XYZ_ctx_viewactivated'
+SELECTION_KEY = u'XYZ_ctx_selectionchanged'
 # панель «Оформить» (19.12.2026): малые кнопки без подписи, стопками по 3 —
 # тот же состав, что и в панели «Оформить» на вкладке XYZ.
 COMPACT = ((u'Reset', u'Merge', u'Declutter'),        # марки
@@ -244,9 +246,68 @@ def _set_3d_visible(is3d):
                 it.IsVisible = bool(is3d)
 
 
+def _has_link(doc, ids):
+    if doc is None or not ids.Count:
+        return False
+    if ids.Count == 1:
+        return isinstance(doc.GetElement(next(iter(ids))), DB.RevitLinkInstance)
+    # При рамочном выделении фильтруем только выбранные ID на стороне Revit.
+    collector = DB.FilteredElementCollector(doc, ids)
+    try:
+        return collector.OfClass(DB.RevitLinkInstance).FirstElementId() != DB.ElementId.InvalidElementId
+    finally:
+        collector.Dispose()
+
+
+def _selected_link(uiapp):
+    try:
+        uidoc = uiapp.ActiveUIDocument
+        return uidoc is not None and _has_link(uidoc.Document, uidoc.Selection.GetElementIds())
+    except Exception:
+        # При закрытии документа панель должна собраться и без выделения.
+        return False
+
+
+def _show_link(visible):
+    mod = _tab(TAB_ID)
+    if mod is None:
+        return
+    for panel in mod.Panels:
+        src = panel.Source
+        if src is None or src.Id != PANEL_ID:
+            continue
+        for item in src.Items:
+            if getattr(item, 'Id', None) == u'XYZ_ctx_LinkOpacity':
+                if item.IsVisible != visible:
+                    item.IsVisible = visible
+                return
+
+
+def _on_selection(sender, e):
+    try:
+        _show_link(_has_link(e.GetDocument(), e.GetSelectedElements()))
+    except Exception as ex:
+        _log(u'selection: %s' % _err(ex))
+
+
+def hook_selection(uiapp):
+    # Подписываемся из startup, даже если Revit ещё не создал вкладку Modify.
+    from System import AppDomain, EventHandler
+    from Autodesk.Revit.UI.Events import SelectionChangedEventArgs
+    domain = AppDomain.CurrentDomain
+    old = domain.GetData(SELECTION_KEY)
+    if old is not None:
+        uiapp.SelectionChanged -= old
+        domain.SetData(SELECTION_KEY, None)
+    handler = EventHandler[SelectionChangedEventArgs](_on_selection)
+    uiapp.SelectionChanged += handler
+    domain.SetData(SELECTION_KEY, handler)
+
+
 def _on_view(sender, e):
     try:
         _set_3d_visible(_is3d_view(e.CurrentActiveView))
+        _show_link(_selected_link(sender))
     except Exception as ex:
         _log(u'view: %s' % ex)
 
@@ -319,6 +380,7 @@ def ensure(uiapp):
                 return install(uiapp) > 0
             _sync(p.Source)
             _vis3d(uiapp)
+            _show_link(_selected_link(uiapp))
             return True
     return install(uiapp) > 0
 
@@ -418,6 +480,8 @@ def install(uiapp, buttons=BUTTONS):
         nb.CommandHandler = cmd
         nb.CommandParameter = o.Id
         nb.IsEnabled = True
+        if b == u'LinkOpacity':
+            nb.IsVisible = _selected_link(uiapp)
         if b in VIEW3D_ONLY:
             try:
                 nb.IsVisible = _is3d_view(uiapp.ActiveUIDocument.ActiveView)

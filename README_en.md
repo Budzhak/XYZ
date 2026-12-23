@@ -209,7 +209,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 
 ## General rules
 
-- **XYZ on the Modify tab** shows Identify, Which Filter, Filter by Type, MEP Align and Tag Tools when you select an element. Crop 3D appears in 3D views. The 18 small buttons follow the same order as in Annotate. Untagged Runs is immediately to the left of Refrigerant Runs in the bottom row.
+- **XYZ on the Modify tab** shows Identify, Which Filter, Filter by Type, MEP Align and Tag Tools when you select an element. Link Transparency appears when you select one or more Revit links. Crop 3D appears in 3D views. The 18 small buttons follow the same order as in Annotate. Untagged Runs is immediately to the left of Refrigerant Runs in the bottom row.
 - **Every command:** where (selection / view / model) → what (options) → before/after preview → Apply / Cancel → report. One command = one transaction, undo with **Ctrl+Z**.
 - View graphics are changed with **view filters** only, never with per-element overrides.
 - No network access, no bundled binaries. The model-change updater for elevation marks is off by default (`elev_marks_auto` in `xyz_settings.json`).

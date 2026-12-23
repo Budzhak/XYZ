@@ -349,6 +349,10 @@ try:
     sys.modules.pop('xyz_ctxpanel', None)
     import xyz_ctxpanel
     _ctx_uiapp = __revit__
+    try:
+        xyz_ctxpanel.hook_selection(_ctx_uiapp)
+    except Exception:
+        _log('ctxpanel selection: ' + traceback.format_exc())
     xyz_ctxpanel.remove()
 
     def _ensure_ctx(*args):
@@ -614,8 +618,7 @@ except Exception:
 # панель «Изменить | XYZ» — переставить целиком, чтобы копии кнопок
 # получили свежие значки (ensure() переставляет только при нехватке кнопок)
 try:
-    sys.modules.pop('xyz_ctxpanel', None)
-    import xyz_ctxpanel
+    # Тот же модуль, который уже подписан на смену выделения.
     _nc = xyz_ctxpanel.install(__revit__)
     _log('ctxpanel: кнопок %s' % _nc)
 except Exception:
