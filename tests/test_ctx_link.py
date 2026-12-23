@@ -77,6 +77,15 @@ class ContextLinkTests(TestCase):
         self.button.CommandHandler.Execute(self.button)
         self.original.CommandHandler.Execute.assert_called_once_with(self.original)
 
+    def test_link_between_identify_and_filter(self):
+        items = self.ns['_tab'](title='XYZ').Panels[0].Source.Items
+        for name in ('WhoFilter', 'Analis'):
+            items.append(Obj(**dict(vars(self.original), Id='XYZ%Find%' + name)))
+        self.ns['install'](self.app)
+        buttons = self.mod.Panels[0].Source.Items
+        self.assertEqual([b.Id for b in buttons],
+                         ['XYZ_ctx_Analis', 'XYZ_ctx_LinkOpacity', 'XYZ_ctx_WhoFilter'])
+
     def test_selection(self):
         for ids, expected in [([], False), ([1], True), ([2], False), ([2, 1], True),
                               ([1, 3], True), ([2, 4], False)]:

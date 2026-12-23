@@ -24,7 +24,7 @@ PANEL_ID = u'XYZ_ctx'
 TAB_ID = u'Modify'
 XYZ_TAB = u'XYZ'
 # какие кнопки (окончание Id «...%<папка кнопки>»), по порядку
-BUTTONS = (u'Analis', u'WhoFilter', u'TypeFilter', u'MEPAlign', u'Align', u'LinkOpacity', u'Cut3D')
+BUTTONS = (u'Analis', u'LinkOpacity', u'WhoFilter', u'TypeFilter', u'MEPAlign', u'Align', u'Cut3D')
 # кнопки только для 3D-вида (db 06.11.2026: «Подрезать 3D» на планах не нужна)
 VIEW3D_ONLY = (u'Cut3D',)
 VA_KEY = u'XYZ_ctx_viewactivated'
