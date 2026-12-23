@@ -1,34 +1,7 @@
 # -*- coding: utf-8 -*-
-"""PDF вектор — листы в лёгкий векторный PDF без растровых «плиток».
-
-Почему обычный векторный экспорт тяжёлый: Revit молча превращает в картинку ВЕСЬ лист,
-если на нём есть вид со стилем «Тонированный»/«Реалистичный», с «Глубиной», тенями,
-прозрачностью модели или фоном (градиент, небо). Такой лист весит 0,7–1,5 МБ и печатается
-медленно, а линии на нём размыты.
-
-Что делает кнопка:
-  1. На время экспорта (в откатываемой группе — модель не меняется) у видов на выбранных
-     листах выключает всё, что включает растр: тени, «Глубину», фон, прозрачность модели,
-     эскизные линии, освещение; «Тонированный» заменяет на «Одноцветный» (цвета остаются,
-     лист — вектором).
-  2. Экспортирует листы в PDF по одному (быстрее и надёжнее одного большого файла).
-     Подложки связей (АР/IFC и др.) на планах и разрезах — снимком (db 22.10.2026, lib/xyz_snap.py):
-     всё своё (сети, оборудование, марки, тексты) — вектором, связи — одной картинкой фоном.
-     Виды с видимым PDF печатаются напрямую, без графических замен и снимков поверх подложки.
-     Для планов с семействами «Элементы узлов» снимок переднего плана также пропускается.
-     Снимки кешируются (%APPDATA%\\XYZ_pdfsnap) и пересоздаются, только если изменились вид или файл связи.
-     Если снимок не получился — этот лист растром 150 dpi (запасной путь).
-     Сетка листа не печатается: линии стилей из списка настройки (по умолчанию «db_Сетка листа»
-     и «db_Сетка листа_Красная»; файл xyz_settings.json в папке %APPDATA%/pyRevit, ключ pdf_hide_styles)
-     на время экспорта скрываются ТОЛЬКО на самих листах — виды на листах не трогаются,
-     поэтому те же или похожие стили на чертежах печатаются как обычно. Имя стиля — точное
-     совпадение (db 31.10.2026: поиск по слову «Невидим» убирал и нужные линии на чертежах).
-     Остановить выгрузку: положить в папку выгрузки файл «СТОП» (любой, например СТОП.txt) —
-     кнопка закончит текущий лист, откатит модель и остановится.
-  3. В фоне (Python) доводит PDF: убирает повторно нарисованные линии, линии и заливки,
-     полностью закрытые другими, «пылинки», лишнюю точность координат; склеивает листы
-     в один файл, логотип штампа хранится один раз. Revit в это время свободен.
-     По окончании откроется папка и появится сообщение с размером.
+"""PDF вектор. Отмеченные листы печатаются целиком в растр без замены графики.
+Остальные — с векторной доводкой и фоновыми снимками связей, где они подходят.
+Временные изменения графики откатываются перед сборкой альбома.
 """
 import os
 import io
@@ -119,9 +92,6 @@ def pick_sheets():
 
 
 # ---------------------------------------------------------------- листы «растром» (помечает db)
-# Листы, где вектор + снимок подложки не совпадает с экраном (кровли: связь АР на экране закрывает сети
-# нижних этажей, снимок — нет), db помечает при выгрузке; пометки запоминаются для модели
-# (%APPDATA%\pyRevit\xyz_settings.json, ключ pdf_raster: {модель: [UniqueId листов]}). db 22.10.2026.
 def pick_raster(sheets):
     import xyz_settings
     from pyrevit import forms as _pf
@@ -136,11 +106,12 @@ def pick_raster(sheets):
         it.sheet = s
         items.append(it)
     res = forms.SelectFromList.show(items, multiselect=True, title=u'Какие листы — растром',
-                                    button_name=u'Дальше')
-    labels = set(res or [])          # ничего не отмечено (или окно закрыто) — растром ничего
+                                    button_name=u'Дальше', return_all=True)
+    if res is None:
+        return None
     ras = set()
-    for it in items:
-        if it.item in labels:
+    for it in res:
+        if it.state:
             ras.add(iv(it.sheet.Id))
             marked.add(it.sheet.UniqueId)
         else:
@@ -210,29 +181,6 @@ def direct_views(sheets):
                 count = len(ids)  # при сомнении сохраняем штатную графику вида
             if count:
                 result[k] = count
-    return result
-
-
-def detail_views(sheets, ras, direct):
-    """На отмеченных листах снимок поверх модели закрывает семейства «Элементы узлов».
-    Проверяем до подготовки графики и чтения кэша. На остальных листах нет снимка поверх.
-    """
-    result = set()
-    for sheet in sheets:
-        if iv(sheet.Id) not in ras:
-            continue
-        for vid in sheet.GetAllPlacedViews():
-            key = iv(vid)
-            if key in direct or key in result:
-                continue
-            v = doc.GetElement(vid)
-            if v is None or v.ViewType not in PLAN_TYPES:
-                continue
-            details = (DB.FilteredElementCollector(doc, vid)
-                       .OfCategory(DB.BuiltInCategory.OST_DetailComponents)
-                       .OfClass(DB.FamilyInstance))
-            if any(not e.IsHidden(v) for e in details):
-                result.add(key)
     return result
 
 
@@ -418,24 +366,55 @@ def run(exe, args, wait=True):
     psi.CreateNoWindow = True
     if wait:
         psi.RedirectStandardOutput = True
-        psi.RedirectStandardError = True
+        psi.RedirectStandardError = False
     p = Process.Start(psi)
     if not wait:
         return p, None
     out = p.StandardOutput.ReadToEnd()
-    p.WaitForExit(60000)
+    p.WaitForExit()
     return p, out
 
 
 def find_py():
     for c in (u'py', u'python'):
         try:
-            p, out = run(c, u'-c "import pikepdf; print(1)"')
-            if p.ExitCode == 0 and u'1' in out:
-                return c
+            p, out = run(c, u'-c "import pikepdf, importlib.util; print(2 if importlib.util.find_spec(\'PIL\') else 1)"')
+            if p.ExitCode == 0 and out.strip() in ('1', '2'):
+                return c, out.strip() == '2'
         except Exception:
             pass
-    return None
+    return None, False
+
+
+def export_image_pdf(sheet, path, py, log):
+    rect = sheet.Outline
+    w = (rect.Max.U - rect.Min.U) * 12.0
+    h = (rect.Max.V - rect.Min.V) * 12.0
+    if min(w, h) <= 0 or max(w, h) * 200 > 15000 or w * h * 40000 > 80000000:
+        raise ValueError(u'нестандартный размер листа')
+    folder = os.path.join(os.path.dirname(path), os.path.basename(path) + u'_img')
+    os.mkdir(folder)
+    o = DB.ImageExportOptions()
+    o.ExportRange = DB.ExportRange.SetOfViews
+    o.SetViewsAndSheets(List[DB.ElementId]([sheet.Id]))
+    o.FilePath = os.path.join(folder, u'page')
+    o.HLRandWFViewsFileType = DB.ImageFileType.PNG
+    o.ShadowViewsFileType = DB.ImageFileType.PNG
+    o.ImageResolution = DB.ImageResolution.DPI_300
+    o.ZoomType = DB.ZoomFitType.FitToPage
+    o.FitDirection = DB.FitDirectionType.Horizontal
+    o.PixelSize = int(round(w * 200))
+    doc.ExportImage(o)
+    pngs = [f for f in os.listdir(folder) if f.lower().endswith('.png')]
+    if len(pngs) != 1:
+        raise ValueError(u'нет изображения листа')
+    png = os.path.join(folder, pngs[0])
+    args = u'"%s" --raster "%s" "%s" %s %s' % (os.path.join(LIB, u'xyz_pdfslim.py'), png,
+                                                path, str(w * 72), str(h * 72))
+    proc, output = run(py, args)
+    if proc.ExitCode or not os.path.isfile(path):
+        raise ValueError(u'ошибка упаковки PNG в PDF')
+    log(u'Лист целиком, 200 dpi, без JPEG и наложений')
 
 
 # ---------------------------------------------------------------- главное
@@ -443,26 +422,23 @@ def main():
     sheets = pick_sheets()
     if not sheets:
         return
-    links = list(DB.FilteredElementCollector(doc).OfClass(DB.RevitLinkInstance))
-    ras = pick_raster(sheets)          # помеченные db — растром, как на экране
+    ras = pick_raster(sheets)
     if ras is None:
         return
-    pdf = direct_views(sheets)
-    details = detail_views(sheets, ras, pdf)
-    direct = set(pdf) | details
-    plan = [(s, v) for s in sheets if iv(s.Id) not in ras
-            for v in xyz_snap.link_views(doc, s, links, direct)]
+    vector = [s for s in sheets if iv(s.Id) not in ras]
+    links = list(DB.FilteredElementCollector(doc).OfClass(DB.RevitLinkInstance)) if vector else []
+    pdf = direct_views(vector) if vector else {}
+    direct = set(pdf)
+    # Не менять шаблоны, общие с растровыми листами, даже в смешанном альбоме.
+    direct.update(iv(v) for s in sheets if iv(s.Id) in ras for v in s.GetAllPlacedViews())
+    plan = [(s, v) for s in vector for v in xyz_snap.link_views(doc, s, links, direct)]
     heavy = set(iv(s.Id) for s, v in plan)
-    # окно без галок (db 22.10.2026): всё нужное включено всегда — подложки связей снимком,
-    # тонированные виды одноцветными, облегчение, один файл. Выбор только: снимки из кэша или заново.
     GO = u'Выгрузить'
     FRESH = u'Выгрузить, снимки подложек сделать заново'
-    res = forms.CommandSwitchWindow.show(
-        [GO, FRESH], title=TITLE,
-        message=(u'Листов: %d, растром (помечены): %d, с подложкой связей: %d.\n'
-                 u'Прямая печать без снимка поверх: с PDF — %d, дополнительно с элементами узлов — %d.\n'
-                 u'Снимки берутся из кэша; «заново» — если меняли вид или связь, а снимок старый.\n'
-                 u'Модель не изменится — всё откатывается.') % (len(sheets), len(ras), len(heavy), sum(1 for n in pdf.values() if n), len(details)))
+    msg = u'Листов: %d. Растром целиком: %d. Векторный режим: %d.' % (len(sheets), len(ras), len(vector))
+    if heavy:
+        msg += u'\nЛистов со снимками связей: %d. Обновите снимки, если графика изменилась.' % len(heavy)
+    res = forms.CommandSwitchWindow.show([GO, FRESH] if heavy else [GO], title=TITLE, message=msg)
     if not res:
         return
     fresh = (res == FRESH)
@@ -471,13 +447,15 @@ def main():
     one = True
 
     title = safe(doc.Title)
-    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
+    stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
     from System import Environment
     outdir = os.path.join(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), u'%s_PDF_%s' % (title, stamp))
+    if os.path.exists(outdir):
+        import tempfile
+        outdir = tempfile.mkdtemp(prefix=os.path.basename(outdir) + u'_', dir=os.path.dirname(outdir))
     rawdir = os.path.join(outdir, u'_raw')
-    if not os.path.isdir(rawdir):
-        os.makedirs(rawdir)
-    py = find_py()            # доводка нужна всегда: текст ведомостей (db 19.10)
+    os.makedirs(rawdir)
+    py, fast = find_py()            # доводка нужна всегда: текст ведомостей (db 19.10)
 
     t0 = time.time(); raw = []; text = {}; rasters = []
     logp = os.path.join(outdir, u'%s_лог_Revit.txt' % title)     # рядом с PDF: _raw доводка удаляет (27.10.2026)
@@ -504,12 +482,11 @@ def main():
         t = DB.Transaction(doc, u'Подготовка видов к векторному PDF')
         t.Start()
         try:
-            for vid in details:
-                log(u'вид %s: элементы узлов, штатная печать без снимка поверх' % vid)
             for vid, count in pdf.items():
                 if count:
                     log(u'вид %s: подложек PDF %d, штатная печать без снимка' % (vid, count))
-            nviews, nshade = prepare_views(sheets, flat, direct)
+            if vector:
+                nviews, nshade = prepare_views(sheets, flat, direct)
             nguide = hide_guides(sheets)
             t.Commit()
             log(u'сетка листа скрыта на листах: %d' % nguide)
@@ -521,107 +498,85 @@ def main():
         # подложки связей — снимком (до экспорта, в той же откатываемой группе)
         if heavy:
             log(u'снимки подложек: листов %d' % len(heavy))
-            done_v = {}
-            for s, v in plan:
-                if stop_asked():
-                    raise Exception(u'остановлено файлом СТОП')
-                if iv(v.Id) in done_v:
+            for sheet in vector:
+                if iv(sheet.Id) not in heavy:
                     continue
                 try:
-                    png, cached = xyz_snap.snapshot(doc, v, links, dpi=200, force=fresh, log=log)
+                    pending = []
+                    for owner, v in plan:
+                        if iv(owner.Id) != iv(sheet.Id):
+                            continue
+                        if stop_asked():
+                            raise Exception(u'остановлено файлом СТОП')
+                        png, cached = xyz_snap.snapshot(doc, v, links, dpi=200, force=fresh, log=log)
+                        if png is None:
+                            raise ValueError(cached)
+                        pending.append((v, png))
+                        nsnap[1 if cached is True else 0] += 1
+                    # Одна транзакция на лист. При неудаче на втором виде не оставить
+                    # на первом подмену связей перед резервной печатью листа целиком.
+                    t = DB.Transaction(doc, u'Подложки связей снимком')
+                    t.Start()
+                    try:
+                        for v, png in pending:
+                            xyz_snap.place(doc, v, png, links, log=log)
+                        if t.Commit() != DB.TransactionStatus.Committed:
+                            raise ValueError(u'не удалось разместить снимки')
+                    except Exception:
+                        if t.GetStatus() == DB.TransactionStatus.Started:
+                            t.RollBack()
+                        raise
                 except Exception as ex:
-                    png, cached = None, u'%s' % ex
-                if png is None:
-                    log(u'снимок «%s» не вышел: %s — лист %s растром' % (v.Name, cached, s.SheetNumber))
-                    fallback.add(iv(s.Id))
-                    continue
-                nsnap[1 if cached is True else 0] += 1
-                done_v[iv(v.Id)] = png
-            t = DB.Transaction(doc, u'Подложки связей снимком')
-            t.Start()
-            try:
-                for vid, png in done_v.items():
-                    v = [x for _, x in plan if iv(x.Id) == vid][0]
-                    xyz_snap.place(doc, v, png, links, log=log)
-                t.Commit()
-            except Exception:
-                if t.GetStatus() == DB.TransactionStatus.Started:
-                    t.RollBack()
-                raise
+                    if stop_asked() or doc.IsModifiable or type(ex).__name__ == 'OperationCanceledException':
+                        raise
+                    fallback.add(iv(sheet.Id))
+                    log(u'лист %s: %s — резервная растровая печать' % (sheet.SheetNumber, ex))
             log(u'снимков: новых %d, из кэша %d, %.1f с' % (nsnap[0], nsnap[1], time.time() - t0))
-        # помеченные db листы — «как на экране»: снимок всего вида (модель + связи) передним планом,
-        # надписи вектором. Не вышло — лист растром (запасной путь).
-        rfail = set()
-        if ras:
-            fplan = []
-            for s in sheets:
-                if iv(s.Id) not in ras:
-                    continue
-                for vid in s.GetAllPlacedViews():
-                    v = doc.GetElement(vid)
-                    if iv(vid) in direct or v is None or v.ViewType not in PLAN_TYPES:
-                        continue
-                    if not v.CropBoxActive:
-                        rfail.add(iv(s.Id))
-                        log(u'«%s» без обрезки — лист %s растром' % (v.Name, s.SheetNumber))
-                        continue
-                    fplan.append((s, v))
-            fdone = {}
-            for s, v in fplan:
-                if stop_asked():
-                    raise Exception(u'остановлено файлом СТОП')
-                if iv(v.Id) in fdone or iv(s.Id) in rfail:
-                    continue
-                try:
-                    png, cached = xyz_snap.snapshot_full(doc, v, links, dpi=200, force=fresh, log=log)
-                except Exception as ex:
-                    png, cached = None, u'%s' % ex
-                if png is None:
-                    log(u'снимок вида «%s» не вышел: %s — лист %s растром' % (v.Name, cached, s.SheetNumber))
-                    rfail.add(iv(s.Id))
-                    continue
-                fdone[iv(v.Id)] = (s, v, png)
-            if fdone:
-                t = DB.Transaction(doc, u'Снимок вида поверх')
-                t.Start()
-                try:
-                    for s, v, png in fdone.values():
-                        if iv(s.Id) not in rfail:
-                            xyz_snap.place_front(doc, v, png, links, log=log)
-                    t.Commit()
-                except Exception:
-                    if t.GetStatus() == DB.TransactionStatus.Started:
-                        t.RollBack()
-                    raise
-        heavy = fallback | rfail  # растром — только где снимок не получился
+        raster_ids = ras | fallback
         opts = export_options()
-        if py is None and one and not heavy:
-            opts.FileName = title
-            doc.Export(outdir, List[DB.ElementId]([s.Id for s in sheets]), opts)
-        else:
-            ropts = export_options()
-            ropts.AlwaysUseRaster = True
-            ropts.RasterQuality = DB.RasterQualityType.Medium      # 150 dpi: читается, лист A1 — пара МБ
-            for i, s in enumerate(sheets):
-                if stop_asked():
-                    raise Exception(u'остановлено файлом СТОП (готово листов: %d)' % i)
-                name = u'%02d_%s' % (i + 1, safe(s.SheetNumber))
-                o = ropts if iv(s.Id) in heavy else opts
-                o.FileName = name
-                ts = time.time()
-                doc.Export(rawdir, List[DB.ElementId]([s.Id]), o)
+        ropts = export_options()
+        ropts.AlwaysUseRaster = True
+        ropts.RasterQuality = DB.RasterQualityType.Medium
+        ropts.ExportQuality = DB.PDFExportQualityType.DPI300
+        # Revit может объединять только листы с одинаковыми параметрами печати.
+        jobs = [[s] for s in sheets]
+        if py is None and (not raster_ids or len(raster_ids) == len(sheets)):
+            jobs = [sheets]
+        for i, batch in enumerate(jobs):
+            s = batch[0]
+            if stop_asked():
+                raise Exception(u'остановлено файлом СТОП (готово листов: %d)' % i)
+            name = u'%02d_%s' % (i + 1, safe(s.SheetNumber)) if len(batch) == 1 else title
+            ts = time.time()
+            is_raster = iv(s.Id) in raster_ids
+            path = os.path.join(rawdir, name + u'.pdf')
+            log(u'лист %s «%s»: %s' % (s.SheetNumber, s.Name, u'растр' if is_raster else u'вектор'))
+            made = False
+            if is_raster and fast:
                 try:
-                    log(u'лист %s «%s»: %s, %.1f с, %.2f МБ' % (s.SheetNumber, s.Name, u'растр' if o is ropts else u'вектор',
-                        time.time() - ts, os.path.getsize(os.path.join(rawdir, name + u'.pdf')) / 1048576.0))
-                except Exception:
-                    pass
-                raw.append(os.path.join(rawdir, name + u'.pdf'))
-                if iv(s.Id) in heavy:
-                    rasters.append(raw[-1])
-                    continue
-                # ведомости листа: их текст в PDF шире, чем в Revit, — доводка сожмёт (db 19.10)
-                text[raw[-1]] = [int(iv(x.Id)) for x in DB.FilteredElementCollector(doc, s.Id)   # Int64 → int: иначе json не пишет
-                                 .OfClass(DB.ScheduleSheetInstance)]
+                    export_image_pdf(s, path, py, log)
+                    made = True
+                except Exception as ex:
+                    if type(ex).__name__ == 'OperationCanceledException':
+                        raise
+                    log(u'Снимок целого листа не получен (%s). Штатный растр Revit.' % ex)
+            if not made:
+                o = ropts if is_raster else opts
+                o.FileName = name
+                if not doc.Export(rawdir, List[DB.ElementId]([x.Id for x in batch]), o):
+                    raise Exception(u'Revit не выгрузил лист %s' % s.SheetNumber)
+            if not os.path.isfile(path) or not os.path.getsize(path):
+                raise Exception(u'Нет PDF листа %s' % s.SheetNumber)
+            log(u'лист %s готов, %.1f с, %.2f МБ' % (
+                s.SheetNumber, time.time() - ts, os.path.getsize(path) / 1e6))
+            raw.append(path)
+            if py is None:
+                continue
+            if is_raster:
+                rasters.append(path)
+            else:
+                text[path] = [int(iv(x.Id)) for x in DB.FilteredElementCollector(doc, s.Id)
+                              .OfClass(DB.ScheduleSheetInstance)]
     except Exception as ex:
         err = ex
     finally:
@@ -633,20 +588,17 @@ def main():
     t_exp = time.time() - t0
 
     if py is None:
-        if one:
-            try:
+        if len(raw) == 1:
+            os.rename(raw[0], os.path.join(outdir, title + u'.pdf'))
+            if not os.listdir(rawdir):
                 os.rmdir(rawdir)
-            except Exception:
-                pass
-        forms.alert(u'PDF выгружен (%d листов, %s), но без доводки: не найден Python с библиотеками.\n'
-                    u'Текст ведомостей может вылезать за рамки ячеек.\n'
-                    u'Поставить: py -m pip install --user pikepdf shapely numpy' % (len(sheets), mmss(t_exp)),
-                    title=TITLE)
+        folder = outdir if len(raw) == 1 else rawdir
+        forms.alert(u'Готово листов: %d за %s. Файлов: %d. Без Python с pikepdf доводка недоступна.\n%s'
+                    % (len(sheets), mmss(t_exp), len(raw), folder), title=TITLE)
         run(u'explorer.exe', u'"%s"' % outdir, wait=False)
         return
-    raw = [f for f in raw if os.path.isfile(f)]
     job = {'raw': raw, 'out': os.path.join(outdir, title + u'.pdf'), 'slim': slim, 'combine': one,
-           'raster': [f for f in rasters if os.path.isfile(f)], 'max_mb': 30,
+           'raster': rasters, 'white': False,
            'text': dict((k, v) for k, v in text.items() if v), 'text_fx': 0.96,
            'tol_mm': 0.02, 'speck_mm': 0.05, 'title': TITLE, 'keep_raw': False, 't_export': t_exp}
     jp = os.path.join(outdir, u'_job.json')

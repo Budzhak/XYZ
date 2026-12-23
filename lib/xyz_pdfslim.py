@@ -6,7 +6,7 @@ job.json: {"raw": [пути PDF по листам по порядку], "out": �
            "slim": true/false, "combine": true/false, "tol_mm": 0.02, "speck_mm": 0.05,
            "title": "...", "keep_raw": false}
 
-Что делает с каждым листом (без видимых изменений):
+Что делает с векторной графикой:
   1) одинаковые штрихи, нарисованные повторно, — остаётся последний;
   2) штрихи и заливки, полностью закрытые заливками поверх, — удаляются;
   3) заливки-«пылинки» меньше speck_mm — удаляются;
@@ -16,7 +16,7 @@ job.json: {"raw": [пути PDF по листам по порядку], "out": �
 «экранным» ширинам букв, а в PDF кладёт настоящие — строка на 3–5 % шире и вылезает за рамку ячейки.
 Каждая строка ведомости сжимается к своему началу в text_fx раз (0,96; db 19.10.2026).
 Потом листы склеиваются в один файл, одинаковые картинки (логотип в штампе) хранятся один раз.
-Нужно: pip install pikepdf shapely numpy
+Нужно: pip install pikepdf pillow shapely numpy
 """
 import sys, os, json, math, time, hashlib, traceback
 
@@ -625,12 +625,78 @@ def slim_file(args):
             page.obj.Contents = pdf.make_stream(data)
         info.append((before, len(data), ndup, nocc, ntext, nwhite))
         data = None
-    pdf.save(dst, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate, recompress_flate=True)
+    pdf.save(dst, compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+    pdf.close()
     return src, dst, info, time.time()-t0
+
+
+def _rgb_png(path):
+    """Reuse the original PNG scanlines when they match PDF Predictor 15."""
+    import struct
+    with open(path, 'rb') as f:
+        if f.read(8) != b'\x89PNG\r\n\x1a\n':
+            return None
+        chunks = []
+        while True:
+            size, kind = struct.unpack('>I4s', f.read(8))
+            if kind == b'IHDR':
+                if f.read(size)[8:] != bytes((8, 2, 0, 0, 0)):
+                    return None  # Only non-interlaced RGB8
+            elif kind == b'IDAT':
+                chunks.append(f.read(size))
+            elif kind == b'IEND':
+                return b''.join(chunks)
+            elif kind == b'tRNS':
+                return None
+            else:
+                f.seek(size, 1)
+            f.seek(4, 1)
+
+
+def raster_sheet(pikepdf, png, dst, width, height):
+    """Лист целиком. Ширина и высота в пунктах PDF, без полей и пересчёта масштаба."""
+    import zlib
+    from PIL import Image
+    with Image.open(png) as im:
+        w, h = im.size
+        if min(width, height) <= 0 or abs(w * height / width - h) > max(3, h * 0.001):
+            raise ValueError('Размер изображения не соответствует формату листа')
+        if 'A' in im.getbands() or 'transparency' in im.info:
+            rgba = im.convert('RGBA')
+            rgb = Image.new('RGB', im.size, 'white')
+            rgb.paste(rgba, mask=rgba.getchannel('A'))
+            rgba.close()
+        else:
+            rgb = im if im.mode == 'RGB' else im.convert('RGB')
+        if rgb.getextrema() == ((255, 255),) * 3:
+            raise ValueError('Revit вернул пустой лист')
+        data = _rgb_png(png) if rgb is im else None
+        predictor = bool(data)
+        if not predictor:
+            data = zlib.compress(rgb.tobytes(), 6)
+    with pikepdf.new() as pdf:
+        page = pdf.add_blank_page(page_size=(width, height))
+        image = pdf.make_stream(data)
+        image.Type = pikepdf.Name.XObject
+        image.Subtype = pikepdf.Name.Image
+        image.Filter = pikepdf.Name.FlateDecode
+        if predictor:
+            image.DecodeParms = pikepdf.Dictionary(Predictor=15, Colors=3, Columns=w, BitsPerComponent=8)
+        image.Width, image.Height = w, h
+        image.BitsPerComponent = 8
+        image.ColorSpace = pikepdf.Name.DeviceRGB
+        page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Sheet=image))
+        page.Contents = pdf.make_stream(('q %.6f 0 0 %.6f 0 0 cm /Sheet Do Q' %
+                                          (width, height)).encode('ascii'))
+        pdf.save(dst)
 
 
 def combine(pikepdf, files, out):
     """Склеить листы; одинаковые картинки — один объект."""
+    if len(files) == 1:
+        import shutil
+        shutil.copyfile(files[0], out)
+        return 0
     res = pikepdf.new()
     for f in files:
         with pikepdf.open(f) as src:
@@ -644,9 +710,13 @@ def combine(pikepdf, files, out):
             im = xo[k]
             if im.get('/Subtype') != '/Image':
                 continue
+            # Одинаковые индексы с разными палитрами не являются одним изображением.
+            if (im.get('/ColorSpace') not in ('/DeviceGray', '/DeviceRGB')
+                    or any(key in im for key in ('/Mask', '/SMask', '/Decode', '/DecodeParms', '/ImageMask'))):
+                continue
             raw = im.read_raw_bytes()
-            sm = im.get('/SMask')
-            h = hashlib.md5(raw + (sm.read_raw_bytes() if sm is not None else b'')).hexdigest()
+            h = (im.Width, im.Height, im.get('/BitsPerComponent'), str(im.ColorSpace),
+                 str(im.get('/Filter')), bool(im.get('/Interpolate', False)), hashlib.sha256(raw).digest())
             if h in seen and seen[h].objgen != im.objgen:
                 xo[k] = seen[h]; dup += 1
             else:
@@ -804,6 +874,10 @@ def run_tasks(tasks, job, log, failed, prog=None):
             lite.append(os.path.basename(t[0]))
             log('%s: %.1f МБ — тяжелее %.1f МБ, без облегчения (только текст ведомостей)' % (os.path.basename(t[0]), os.path.getsize(t[0]) / 1e6, smax))
     running = []; done = {}
+    for task in list(queue):
+        if not task[6] and not task[4] and not task[7]:
+            queue.remove(task)
+            done[task[0]] = task[0]
     me = os.path.abspath(__file__)
 
     def mb(t):
@@ -829,12 +903,16 @@ def run_tasks(tasks, job, log, failed, prog=None):
                 log('%s: %.1f МБ — не уложилась в %s, взят исходный лист' % (
                     name, mb(t), mmss(limit if t[6] else limit_text)))
         elif p.returncode == 0 and os.path.exists(t[1]) and os.path.exists(res):
-            info, sec = json.load(open(res, encoding='utf-8'))
-            done[t[0]] = t[1]
+            with open(res, encoding='utf-8') as stream:
+                info, sec = json.load(stream)
             b = sum(i[0] for i in info); a = sum(i[1] for i in info)
             nt = sum(i[4] for i in info if i[4] > 0); nw = sum(i[5] for i in info if len(i) > 5)
+            if nt or os.path.getsize(t[1]) < os.path.getsize(t[0]):
+                done[t[0]] = t[1]
+            else:
+                done[t[0]] = t[0]
             log('%s: %.1f → %.1f МБ; графика %d → %d КБ, повторов %d, закрытых %d, почти белых %d, строк ведомостей %d%s, %s' % (
-                name, mb(t), os.path.getsize(t[1]) / 1e6, b//1024, a//1024, sum(i[2] for i in info),
+                name, mb(t), os.path.getsize(done[t[0]]) / 1e6, b//1024, a//1024, sum(i[2] for i in info),
                 sum(i[3] for i in info), nw, nt, ' (ОШИБКА сжатия текста)' if any(i[4] < 0 for i in info) else '', mmss(sec)))
         else:
             failed.append(name)
@@ -879,7 +957,8 @@ def run_tasks(tasks, job, log, failed, prog=None):
 
 def one(task_path):
     """Дочерний процесс: доводка одного листа, результат — <dst>.json."""
-    t = json.load(open(task_path, encoding='utf-8'))
+    with open(task_path, encoding='utf-8') as stream:
+        t = json.load(stream)
     try:
         os.remove(task_path)
     except Exception:
@@ -890,7 +969,8 @@ def one(task_path):
 
 
 def main(job_path):
-    job = json.load(open(job_path, encoding='utf-8'))
+    with open(job_path, encoding='utf-8') as stream:
+        job = json.load(stream)
     log_path = os.path.splitext(job['out'])[0] + '_лог.txt'
     lines = []
 
@@ -911,19 +991,18 @@ def main(job_path):
     text = job.get('text') or {}
     fx = float(job.get('text_fx', 0.96))
     failed = []
-    if job.get('slim', True) or text:
-        tmpdir = os.path.join(os.path.dirname(raw[0]), '_slim')
+    rset = set(job.get('raster') or [])
+    tmpdir = os.path.join(os.path.dirname(raw[0]), '_slim')
+    tasks = [(f, os.path.join(tmpdir, os.path.basename(f)), job.get('tol_mm', 0.02), job.get('speck_mm', 0.05),
+              ['/Element%d' % i for i in text.get(f, [])], fx, job.get('slim', True), job.get('white', False))
+             for f in raw if f not in rset and (job.get('slim', True) or text.get(f))]
+    prog = None
+    if tasks:
         os.makedirs(tmpdir, exist_ok=True)
-        rset = set(job.get('raster') or [])       # растровые листы не разбираем — сразу в альбом
-        tasks = [(f, os.path.join(tmpdir, os.path.basename(f)), job.get('tol_mm', 0.02), job.get('speck_mm', 0.05),
-                  ['/Element%d' % i for i in text.get(f, [])], fx, job.get('slim', True), job.get('white', True))
-                 for f in raw if f not in rset]
         prog = Progress(title, len(tasks))
         done = run_tasks(tasks, job, log, failed, prog)
         prog.set(len(tasks), 'Склеиваю альбом…')
-    else:
-        prog = None
-        files = [done.get(f, f) for f in raw]      # не удалось — исходный лист
+        files = [done.get(f, f) for f in raw]
     if job.get('combine', True):
         try:
             dup = combine(pikepdf, files, job['out'])
@@ -934,7 +1013,7 @@ def main(job_path):
         after = os.path.getsize(job['out'])
         log('Склеено листов: %d, общих картинок: %d' % (len(files), dup))
         lim = float(job.get('max_mb', 0)) * 1e6
-        if lim and after > lim:          # растровые листы и снимки подложек (xyz_snap) — пережать картинки
+        if lim and after > lim and not rset:          # растровые листы и снимки подложек (xyz_snap) — пережать картинки
             for q in (70, 50, 35):
                 sv = shrink_images(pikepdf, job['out'], q)
                 after = os.path.getsize(job['out'])
@@ -974,6 +1053,11 @@ def main(job_path):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 6 and sys.argv[1] == '--raster':
+        import pikepdf
+        raster_sheet(pikepdf, sys.argv[2], sys.argv[3]+'.tmp', float(sys.argv[4]), float(sys.argv[5]))
+        os.replace(sys.argv[3]+'.tmp', sys.argv[3])
+        sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == '--one':
         one(sys.argv[2])
         sys.exit(0)

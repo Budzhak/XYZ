@@ -31,7 +31,7 @@ from System.Collections.Generic import List
 
 PLAN_TYPES = (ViewType.FloorPlan, ViewType.CeilingPlan, ViewType.EngineeringPlan, ViewType.AreaPlan,
               ViewType.Section, ViewType.Elevation, ViewType.Detail)
-VERSION = 4      # 4: марки связей — в снимке вида (22.10.2026)
+VERSION = 5      # Отдельный кэш только для фона векторных видов.
 
 
 def _iv(eid):
@@ -241,10 +241,9 @@ def place(doc, view, png, links=None, log=None):
     except Exception:
         pass
     inst.Width = w
-    try:
-        inst.DrawLayer = DrawLayer.Background
-    except Exception:
-        pass
+    if abs(inst.Height - h) > max(0.005 * h, 3 * view.Scale / (12.0 * 200)):
+        raise ValueError(u'Пропорции снимка не совпадают с рамкой вида')
+    inst.DrawLayer = DrawLayer.Background
     ang = math.atan2(tr.BasisX.Y, tr.BasisX.X)
     if abs(ang) > 1e-6 and view.ViewType in (ViewType.FloorPlan, ViewType.CeilingPlan,
                                               ViewType.EngineeringPlan, ViewType.AreaPlan):
@@ -258,133 +257,4 @@ def place(doc, view, png, links=None, log=None):
                 view.Name, inst.Width, w, inst.Height, h))
         except Exception:
             pass
-    return inst
-
-
-# ---------------------------------------------------------------- «как на экране»: снимок вида поверх модели
-# Для листов, помеченных db «растром» (кровли и т. п.): Revit сам рисует вид со связями и перекрытием
-# (разноуровневая кровля закрывает сети нижних этажей — как на экране). Снимок без надписей/марок/осей
-# кладётся на вид ПЕРЕДНИМ планом (поверх модели), связи на время печати скрываются, надписи — вектором.
-# db 22.10.2026.
-def _link_tags(doc, view):
-    """Марки на элементах связей: при скрытой связи Revit рисует их «?» — поэтому они идут в снимок,
-    а при печати скрываются."""
-    from Autodesk.Revit.DB import IndependentTag
-    ids = []
-    for tg in FilteredElementCollector(doc, view.Id).OfClass(IndependentTag):
-        try:
-            if any(_iv(x.LinkInstanceId) > 0 for x in tg.GetTaggedElementIds()):
-                ids.append(tg.Id)
-        except Exception:
-            pass
-    return ids
-
-
-def _annotation_ids(doc, view):
-    from Autodesk.Revit.DB import CategoryType as _CT
-    skip = set(_iv(x) for x in _link_tags(doc, view))      # марки связей остаются в снимке
-    ids = []
-    for e in FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType():
-        if isinstance(e, RevitLinkInstance) or _iv(e.Id) in skip:
-            continue
-        c = e.Category
-        try:
-            own = _iv(e.OwnerViewId) == _iv(view.Id)
-        except Exception:
-            own = False
-        if own or (c is not None and c.CategoryType == _CT.Annotation):
-            try:
-                if e.CanBeHidden(view) and not e.IsHidden(view):
-                    ids.append(e.Id)
-            except Exception:
-                pass
-    return ids
-
-
-def snapshot_full(doc, view, links=None, dpi=200, force=False, log=None):
-    """PNG всего вида (модель + связи, без аннотаций) в рамке обрезки. -> (путь, из_кэша) / (None, причина)."""
-    lis = visible_links(doc, view, links)
-    d = cache_dir(doc)
-    png = os.path.join(d, u'full_%d.png' % _iv(view.Id))
-    meta = os.path.join(d, u'full_%d.json' % _iv(view.Id))
-    key = key_of(doc, view, lis, dpi)
-    if not force and os.path.isfile(png) and _read(meta) == key:
-        return png, True
-    t0 = time.time()
-    w, h, c, tr = _crop(view)
-    hide = _annotation_ids(doc, view)
-    ap = view.get_Parameter(BuiltInParameter.VIEWER_ANNOTATION_CROP_ACTIVE)
-    old_ann = ap.AsInteger() if ap is not None else 0
-    old_vis = view.CropBoxVisible
-    t = Transaction(doc, u'XYZ: снимок вида — скрыть надписи')
-    t.Start()
-    try:
-        if hide:
-            view.HideElements(List[ElementId](hide))
-        view.CropBoxVisible = False
-        if ap is not None and old_ann:
-            ap.Set(0)
-        t.Commit()
-    except Exception:
-        if t.HasStarted() and not t.HasEnded():
-            t.RollBack()
-        raise
-    px = max(500, min(int(round(w / float(view.Scale) * 12.0 * dpi)), 15000))
-    pref = u'_expf_%d' % _iv(view.Id)
-    for f in os.listdir(d):
-        if f.startswith(pref):
-            try:
-                os.remove(os.path.join(d, f))
-            except Exception:
-                pass
-    o = ImageExportOptions()
-    o.ExportRange = ExportRange.SetOfViews
-    o.SetViewsAndSheets(List[ElementId]([view.Id]))
-    o.FilePath = os.path.join(d, pref)
-    o.HLRandWFViewsFileType = ImageFileType.PNG
-    o.ShadowViewsFileType = ImageFileType.PNG
-    o.ImageResolution = ImageResolution.DPI_300
-    o.ZoomType = ZoomFitType.FitToPage
-    o.FitDirection = FitDirectionType.Horizontal
-    o.PixelSize = px
-    try:
-        doc.ExportImage(o)
-    finally:
-        t2 = Transaction(doc, u'XYZ: снимок вида — вернуть надписи')
-        t2.Start()
-        if hide:
-            view.UnhideElements(List[ElementId](hide))
-        view.CropBoxVisible = old_vis
-        if ap is not None and old_ann:
-            ap.Set(old_ann)
-        t2.Commit()
-    made = [f for f in os.listdir(d) if f.startswith(pref) and f.lower().endswith(u'.png')]
-    if not made:
-        return None, u'Revit не сохранил картинку'
-    if os.path.isfile(png):
-        os.remove(png)
-    os.rename(os.path.join(d, made[0]), png)
-    with io.open(meta, 'w', encoding='utf-8') as f:
-        f.write(unicode(key))   # noqa: F821
-    if log:
-        log(u'снимок вида «%s»: %d px, скрыто надписей %d, %.1f с' % (view.Name, px, len(hide), time.time() - t0))
-    return png, False
-
-
-def place_front(doc, view, png, links=None, log=None):
-    """Снимок вида — передним планом в рамку обрезки, связи скрыть. Внутри открытой транзакции."""
-    w, h, c, tr = _crop(view)
-    it = ImageType.Create(doc, ImageTypeOptions(png, False, ImageTypeSource.Import))
-    inst = ImageInstance.Create(doc, view, it.Id, ImagePlacementOptions(c, BoxPlacement.Center))
-    inst.Width = w
-    inst.DrawLayer = DrawLayer.Foreground
-    ang = math.atan2(tr.BasisX.Y, tr.BasisX.X)
-    if abs(ang) > 1e-6:
-        ElementTransformUtils.RotateElement(doc, inst.Id, Line.CreateBound(c, c + XYZ.BasisZ), ang)
-    lis = visible_links(doc, view, links)
-    hide = [x.Id for x in lis] + list(_link_tags(doc, view))
-    if hide:
-        view.HideElements(List[ElementId](hide))
-    if log:
-        log(u'снимок поверх «%s»: %.3f × %.3f фут (рамка %.3f × %.3f)' % (view.Name, inst.Width, inst.Height, w, h))
     return inst

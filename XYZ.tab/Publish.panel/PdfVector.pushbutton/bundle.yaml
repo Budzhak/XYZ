@@ -2,8 +2,8 @@ title:
   ru: "PDF\nвектор"
   en_us: "Vector\nPDF"
 tooltip:
-  ru: 'Листы в лёгкий векторный PDF. На время экспорта (с откатом) выключает у видов то, из-за чего Revit превращает лист в картинку (тонировка → «Одноцветный», тени, «Глубина», фон, прозрачность модели), выгружает листы, а потом в фоне облегчает PDF: убирает повторные и закрытые линии и заливки, лишнюю точность, склеивает в один файл. На видах с PDF сохраняет видимые подложки и стиль вида без снимка поверх. На отмеченных листах сохраняет видимые семейства «Элементы узлов». Модель не меняется.'
-  en_us: Exports sheets to lightweight vector PDF preserving visible PDF underlays and detail components, optionally optimised with an external Python 3.
+  ru: 'Собирает альбом PDF. Отметьте тяжёлые листы для растровой печати целиком. Остальные листы печатаются в векторном режиме с сохранением видимых PDF-подложек. Изменения модели откатываются.'
+  en_us: 'Combine sheets into one PDF. Check individual sheets for full-page raster export. Other sheets use vector mode with visible PDF underlays preserved.'
 author: db
-version: 1.1.1
+version: 1.2.0
 icon: icon.png

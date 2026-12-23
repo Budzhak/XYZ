@@ -133,7 +133,7 @@
 
 Облегчение PDF работает во внешнем Python 3 (ставится отдельно, [python.org](https://www.python.org/downloads/windows/)) с библиотеками:
 ```
-py -m pip install --user pikepdf shapely numpy
+py -m pip install --user pikepdf pillow shapely numpy
 ```
 Без них PDF выгружается средствами Revit, без облегчения.
 
@@ -205,7 +205,7 @@ XYZ проверяет обновления при запуске Revit и пр�
 |:-:|---|---|:-:|
 | <img src="docs/img/icons_bg/Опись%20листов.png" width="32"> | [Опись листов](docs/Кнопки/Опись%20листов.md) | содержимое листов → Excel | [▶](docs/img/gif/Опись%20листов.gif) |
 | <img src="docs/img/icons_bg/По%20порядку.png" width="32"> | [По порядку](docs/Кнопки/По%20порядку.md) | номера листов по порядку в группах диспетчера, с предпросмотром | [▶](docs/img/gif/По%20порядку.gif) |
-| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [PDF вектор](docs/Кнопки/PDF%20вектор.md) | листы в лёгкий векторный PDF (без растровых листов, с облегчением) | [▶](docs/img/gif/PDF%20вектор.gif) |
+| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [PDF вектор](docs/Кнопки/PDF%20вектор.md) | собирает альбом PDF с выбором растровой печати для отдельных листов | [▶](docs/img/gif/PDF%20вектор.gif) |
 | <img src="XYZ.tab/Publish.panel/Legenda.pushbutton/icon.png" width="32"> | **Легенда обозначений** | Ведомость условных обозначений по типам элементов, видимым на выбранных листах. | |
 
 ### Обмен

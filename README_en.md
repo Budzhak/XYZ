@@ -118,7 +118,7 @@ The **XYZ** tab appears at the end of the ribbon. To place it right after **Inse
 
 PDF optimisation runs in a separate Python 3 ([python.org](https://www.python.org/downloads/windows/)) with:
 ```
-py -m pip install --user pikepdf shapely numpy
+py -m pip install --user pikepdf pillow shapely numpy
 ```
 Without them, sheets are exported by Revit as is, without optimisation.
 
@@ -183,7 +183,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 |:-:|---|---|:-:|
 | <img src="docs/img/icons_bg/Опись%20листов.png" width="32"> | [Sheet Contents](docs/Кнопки/Опись%20листов.md) | sheet contents → Excel | [▶](docs/img/gif/Опись%20листов.gif) |
 | <img src="docs/img/icons_bg/По%20порядку.png" width="32"> | [Renumber Sheets](docs/Кнопки/По%20порядку.md) | sheet numbers in order within Project Browser groups, with a preview | [▶](docs/img/gif/По%20порядку.gif) |
-| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [Vector PDF](docs/Кнопки/PDF%20вектор.md) | sheets to lightweight vector PDF (raster sheets skipped, optimised) | [▶](docs/img/gif/PDF%20вектор.gif) |
+| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [Vector PDF](docs/Кнопки/PDF%20вектор.md) | combines vector and raster sheets into one PDF | [▶](docs/img/gif/PDF%20вектор.gif) |
 | <img src="XYZ.tab/Publish.panel/Legenda.pushbutton/icon.png" width="32"> | **Symbol Legend** | Create a legend of element types visible on the selected sheets. | |
 
 ### Exchange
