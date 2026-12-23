@@ -2,8 +2,8 @@ title:
   ru: "PDF\nэкспорт"
   en_us: "PDF\nExport"
 tooltip:
-  ru: 'Соберите альбом PDF. Векторный режим сохраняет линии и текст, гибридный ускоряет печать связей за счёт растрового фона, растровый выводит лист целиком как изображение. Для отдельных листов альбома можно выбрать растр. Векторная часть — 300 dpi для скорости или 600 dpi для мелких деталей.'
-  en_us: 'Export sheets as a single PDF. Choose Vector for linework and text, Hybrid for faster link backgrounds, or Raster for full-page images. Individual sheets can be rasterized. Choose 300 dpi for speed or 600 dpi for fine detail.'
+  ru: 'Соберите альбом PDF. Векторный режим сохраняет линии и текст, гибридный ускоряет печать связей за счёт растрового фона, растровый выводит лист целиком как изображение. Для первого выпуска сложного плана обычно быстрее растр, для повторного — гибрид с готовыми снимками при 300 dpi. Растр можно выбрать и для отдельных листов. Векторная часть — 300 dpi для скорости или 600 dpi для мелких деталей.'
+  en_us: 'Export sheets as a single PDF. Choose Vector for linework and text, Hybrid for faster link backgrounds, or Raster for full-page images. Raster is usually fastest for a first export of a complex plan. For repeat exports try Hybrid at 300 dpi with cached links. Individual sheets can be rasterized. Choose 300 dpi for speed or 600 dpi for fine detail.'
 author: db
-version: 2.0.0
+version: 2.0.1
 icon: icon.png

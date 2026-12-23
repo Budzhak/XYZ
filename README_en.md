@@ -21,13 +21,13 @@ MEP tools for Revit: tags, schematics, plenum families, fabrication sketches, qu
 
 </div>
 
-![All 46 commands on the seven panels of the XYZ tab](docs/img/ribbon-pdf2-en_us.png)
+![All 46 commands on the seven panels of the XYZ tab](docs/img/ribbon-pdf201-en_us.png)
 
 ### [PDF Export 2.0](docs/Кнопки/PDF%20вектор.md)
 
-The **Publish** panel now offers **Vector**, **Hybrid** and **Raster** in one dialog. Previously called Vector PDF, the command can also rasterize individual sheets in a set. Choose 300 dpi for speed or 600 dpi for fine detail in the vector portion.
+The **Publish** panel now offers **Vector**, **Hybrid** and **Raster** in one dialog. Previously called Vector PDF, the command can also rasterize individual sheets in a set. Raster is usually fastest for the first export of a complex plan. For repeat exports with cached links, try Hybrid at 300 dpi. Choose 600 dpi for fine detail.
 
-On a test sheet with two views and an IFC link, the first hybrid export at 600 dpi took **1 min 20 s**, down from **6 min 58 s**. File size fell from **48.2 MB to 5.36 MB**. With cached link images the same sheet took **28 s** at 600 dpi and **20 s** at 300 dpi. Results vary by model and hardware.
+On a test sheet with two views and an IFC link, the first hybrid export at 600 dpi took **1 min 20 s**, down from **6 min 58 s**. File size fell from **48.2 MB to 5.36 MB**. Raster took **21 s** and produced a **1.02 MB** file. With cached link images the same sheet in Hybrid mode took **28 s** at 600 dpi and **20 s** at 300 dpi. Results vary by model and hardware.
 
 ## Contents
 
@@ -189,7 +189,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 |:-:|---|---|:-:|
 | <img src="docs/img/icons_bg/Опись%20листов.png" width="32"> | [Sheet Contents](docs/Кнопки/Опись%20листов.md) | sheet contents → Excel | [▶](docs/img/gif/Опись%20листов.gif) |
 | <img src="docs/img/icons_bg/По%20порядку.png" width="32"> | [Renumber Sheets](docs/Кнопки/По%20порядку.md) | sheet numbers in order within Project Browser groups, with a preview | [▶](docs/img/gif/По%20порядку.gif) |
-| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [PDF Export](docs/Кнопки/PDF%20вектор.md) | vector, hybrid and raster output with per-sheet raster options | [Preview](docs/img/pdf-export-2.png) |
+| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [PDF Export](docs/Кнопки/PDF%20вектор.md) | vector, hybrid and raster output with per-sheet raster options | [Preview](docs/img/pdf-export-201.png) |
 | <img src="XYZ.tab/Publish.panel/Legenda.pushbutton/icon.png" width="32"> | **Symbol Legend** | Create a legend of element types visible on the selected sheets. | |
 
 ### Exchange

@@ -371,9 +371,9 @@ def pick_export(sheets):
 
     dlg.add_text(u'Режим экспорта', size=14).FontWeight = FontWeights.SemiBold
     modes = [
-        option(dlg.body, 'mode', u'Векторный', u'Чёткие линии при увеличении. Сложные связи печатаются дольше.', 'vector'),
-        option(dlg.body, 'mode', u'Гибридный  ·  рекомендуем', u'Связи — фоном, сети, марки и текст — вектором, где позволяет вид.', 'hybrid'),
-        option(dlg.body, 'mode', u'Растровый', u'Лист одной картинкой. Обычно файл меньше. Поиска по тексту нет.', 'raster')]
+        option(dlg.body, 'mode', u'Векторный  ·  максимум деталей', u'Чёткие линии при увеличении. Сложные связи печатаются дольше.', 'vector'),
+        option(dlg.body, 'mode', u'Гибридный  ·  быстрее при повторном выпуске с готовым фоном', u'Связи — фоном, сети и текст — вектором. Для скорости выберите 300 dpi.', 'hybrid'),
+        option(dlg.body, 'mode', u'Растровый  ·  обычно самый быстрый для первого выпуска', u'Лист одной картинкой. Обычно файл меньше. Поиска по тексту нет.', 'raster')]
     quality = StackPanel()
     quality.Margin = Thickness(0, 14, 0, 0)
     dlg.body.Children.Add(quality)
@@ -382,7 +382,7 @@ def pick_export(sheets):
     label.FontSize = 14
     label.FontWeight = FontWeights.SemiBold
     quality.Children.Add(label)
-    fast = option(quality, 'dpi', u'Самый быстрый  ·  300 dpi', u'Для обычных планов и промежуточных выпусков.', 300)
+    fast = option(quality, 'dpi', u'Быстрая печать  ·  300 dpi', u'Для обычных планов и промежуточных выпусков.', 300)
     high = option(quality, 'dpi', u'Максимальная детализация  ·  600 dpi', u'Для мелких деталей и плотных штриховок. Печать дольше.', 600)
     fast.IsChecked = dpi == 300
     high.IsChecked = dpi == 600
