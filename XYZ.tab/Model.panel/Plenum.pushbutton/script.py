@@ -1175,17 +1175,41 @@ def find_family(name):
 
 
 CODE_PARAM = u'db_Код конфигурации'
+XYZ_LINKS = u'https://t.me/xyz_for_revit | https://github.com/Budzhak/XYZ'
 
 
-def family_code(fam):
+def set_rfa_manufacturer(fm):
+    p = fm.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MANUFACTURER)
+    if p is None:
+        raise ValueError(u'В шаблоне отсутствует параметр «Изготовитель».')
+    if fm.CurrentType.AsString(p) != XYZ_LINKS:
+        if p.IsReadOnly:
+            raise ValueError(u'Параметр «Изготовитель» доступен только для чтения.')
+        fm.Set(p, XYZ_LINKS)
+    if fm.CurrentType.AsString(p) != XYZ_LINKS:
+        raise ValueError(u'Не удалось записать ссылки XYZ в «Изготовитель».')
+
+
+def prepare_symbol(sym):
+    # У ранее загруженного типа сохраняем заполненные пользователем данные.
+    p = sym.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MANUFACTURER)
+    if p is not None and not (p.AsString() or u'').strip():
+        if p.IsReadOnly or not p.Set(XYZ_LINKS) or p.AsString() != XYZ_LINKS:
+            raise ValueError(u'Не удалось заполнить «Изготовитель» у типа пленума.')
+    if not sym.IsActive:
+        sym.Activate()
+
+
+def find_symbol(fam, code):
     for sid in fam.GetFamilySymbolIds():
-        p = doc.GetElement(sid).LookupParameter(CODE_PARAM)
-        if p is not None:
-            return p.AsString()
+        sym = doc.GetElement(sid)
+        p = sym.LookupParameter(CODE_PARAM)
+        if p is not None and p.AsString() == code:
+            return sym
     return None
 
 
-def pick_family(base, code):
+def pick_symbol(base, code):
     """Имя без «кода» в хвосте: db_Пленум_500x400x100_3вр. Та же конфигурация → то же семейство
     (сверяем по скрытому в параметрах «db_Код конфигурации»); другая с теми же габаритами →
     db_Пленум_500x400x100_3вр_2, _3 …"""
@@ -1195,8 +1219,9 @@ def pick_family(base, code):
         fam = find_family(name)
         if fam is None:
             return None, name
-        if family_code(fam) == code:
-            return fam, name
+        sym = find_symbol(fam, code)
+        if sym is not None:
+            return sym, name
         n += 1
 
 
@@ -1262,6 +1287,7 @@ def build_family(cfg, fam_name, type_name, path):
     tpl = os.path.join(app.FamilyTemplatePath, u'Метрическая система, типовая модель.rft')
     fd = app.NewFamilyDocument(tpl)
     defs, orig = load_defs(set(SHARED_TYPE + SHARED_SIZE + [u'ADSK_Размер_Площадь', u'ADSK_Примечание'] + CUT_SHARED))
+    t = None
     try:
         t = DB.Transaction(fd, u'Пленум')
         t.Start()
@@ -1308,8 +1334,6 @@ def build_family(cfg, fam_name, type_name, path):
             fm.NewType(type_name)
         else:
             fm.RenameCurrentType(type_name)
-        manufacturer=fm.get_Parameter(DB.BuiltInParameter.ALL_MODEL_MANUFACTURER)
-        fm.Set(manufacturer,u'https://t.me/xyz_for_revit | https://github.com/Budzhak/XYZ')
         for nm in SHARED_SIZE:
             fm.AddParameter(defs[nm], DB.GroupTypeId.Geometry, False)
         oW, oD, oH = overall(cfg['W'], cfg['D'], cfg['H'], cfg['cuts'])
@@ -1342,7 +1366,9 @@ def build_family(cfg, fam_name, type_name, path):
                 fm.Set(cut_par(pre + suf, DB.GroupTypeId.Data, DB.SpecTypeId.String.Text), val)
             for suf, val in ((u'U', c['u']), (u'V', c['v']), (u'Длина', c['l'])):
                 fm.Set(cut_par(pre + suf, DB.GroupTypeId.Geometry, DB.SpecTypeId.Length), val * MM)
-        t.Commit()
+        set_rfa_manufacturer(fm)
+        if t.Commit() != DB.TransactionStatus.Committed:
+            raise ValueError(u'Revit отменил создание пленума.')
         app.SharedParametersFilename = orig
         if not os.path.isdir(OUT_DIR):
             os.makedirs(OUT_DIR)
@@ -1352,6 +1378,8 @@ def build_family(cfg, fam_name, type_name, path):
         return fam
     finally:
         app.SharedParametersFilename = orig
+        if t is not None and t.GetStatus() == DB.TransactionStatus.Started:
+            t.RollBack()
         fd.Close(False)
 
 
@@ -1367,25 +1395,21 @@ def main():
     type_name = u'%sx%sx%s' % (fmt(oW), fmt(oH), fmt(oD))
     code = config_hash(cfg)
     n_br = len([c for c in cfg['cuts'] if c['role'] != ROLES[1]])   # основной присоединительный размер врезкой не считается
-    fam, fam_name = pick_family(u'db_Пленум_%s_%dвр' % (type_name, n_br), code)
+    sym, fam_name = pick_symbol(u'db_Пленум_%s_%dвр' % (type_name, n_br), code)
     cfg['code'] = code
     path = os.path.join(OUT_DIR, fam_name + u'.rfa')
-    if fam is None:
-        try:
+    try:
+        if sym is None:
             fam = build_family(cfg, fam_name, type_name, path)
-        except Exception as ex:
-            forms.alert(u'Не удалось создать семейство:\n%s' % ex)
+            sym = find_symbol(fam, code) if fam is not None else None
+        if sym is None:
+            forms.alert(u'В семействе нет типоразмера с заданной конфигурацией.')
             return
-    sym = None
-    for sid in fam.GetFamilySymbolIds():
-        sym = doc.GetElement(sid)
-        break
-    if sym is None:
-        forms.alert(u'В семействе нет типоразмера.')
+        with revit.Transaction(u'Пленум: подготовить тип'):
+            prepare_symbol(sym)
+    except Exception as ex:
+        forms.alert(u'Не удалось подготовить пленум:\n%s' % ex)
         return
-    with revit.Transaction(u'Пленум: активировать тип'):
-        if not sym.IsActive:
-            sym.Activate()
     try:
         uidoc.PromptForFamilyInstancePlacement(sym)
     except Exception:
