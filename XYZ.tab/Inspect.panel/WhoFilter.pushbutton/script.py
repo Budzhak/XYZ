@@ -35,6 +35,8 @@ sys.modules.pop('xyz_filters', None)
 import xyz_filters as hf
 sys.modules.pop('xyz_fade', None)
 import xyz_fade
+sys.modules.pop('xyz_fill_preview', None)
+import xyz_fill_preview
 
 doc = revit.doc
 uidoc = revit.uidoc
@@ -151,15 +153,18 @@ def build_ogs(d):
 
 NOCH = u'— без изменений'
 WEIGHTS = [(-1, u'—')] + [(i, u'%d' % i) for i in range(1, 17)]
+_samples = xyz_fill_preview.Samples()
 FILLS = [(-1, NOCH)]
 _fl = []
 for fp in FilteredElementCollector(doc).OfClass(FillPatternElement):
     try:
         pat = fp.GetFillPattern()
         model = pat.Target == FillPatternTarget.Model
-        _fl.append((0 if pat.IsSolidFill else 1, model, fp.Name.lower(), _iv(fp.Id),
-                    fp.Name + (u'  (модель)' if model else u'')))
-        IDS[_iv(fp.Id)] = fp.Id
+        key = _iv(fp.Id)
+        label = fp.Name + (u'  (модель)' if model else u'')
+        _fl.append((0 if pat.IsSolidFill else 1, model, fp.Name.lower(), key, label))
+        IDS[key] = fp.Id
+        _samples.add(key, label, pat, model)
     except Exception:
         pass
 FILLS += [(v, lbl) for _, _, _, v, lbl in sorted(_fl)]
@@ -469,6 +474,9 @@ def combo(items, cur, width, on_change, tip=None):
     cb.Margin = Thickness(4, 1, 0, 1)
     if tip:
         cb.ToolTip = tip
+    fills = items is FILLS
+    if fills:
+        _samples.configure(cb)
     vals = [v for v, _ in items]
     if cur not in vals:
         items = list(items) + [(cur, u'(id %s)' % cur)]
@@ -477,13 +485,19 @@ def combo(items, cur, width, on_change, tip=None):
         it = ComboBoxItem()
         it.Content = lbl
         it.Tag = v
+        if fills:
+            _samples.decorate(it, v, lbl)
         cb.Items.Add(it)
         if v == cur:
             sel = i
     cb.SelectedIndex = sel
+    if fills:
+        cb.ToolTip = items[sel][1]
 
     def changed(s, e):
         if s.SelectedItem is not None:
+            if fills:
+                s.ToolTip = items[s.SelectedIndex][1]
             on_change(s.SelectedItem.Tag)
     cb.SelectionChanged += changed
     return cb
@@ -577,7 +591,7 @@ def fill_editor(host, r):
 
     def pat_row(p, lbl):
         return (lbl, [check(d[p + '_vis'], u'', setter(p + '_vis'), u'Видимость штриховки'),
-                      combo(FILLS, d[p + '_pat'], 150, setter(p + '_pat'), u'Образец штриховки'),
+                      combo(FILLS, d[p + '_pat'], 194, setter(p + '_pat'), u'Образец штриховки'),
                       color_btn(d[p + '_color'], setter(p + '_color'))],
                 (p + '_vis', p + '_pat', p + '_color'))
 
@@ -965,7 +979,7 @@ def scroll_list(sender, e):
 keep_all, offset = False, 0.0
 while True:
     rows, tpl_note = read_rows()
-    dlg = forms._Dialog(TITLE, width=900)
+    dlg = forms._Dialog(TITLE, width=min(1010, SystemParameters.WorkArea.Width * 0.92))
     dlg.SizeToContent = SizeToContent.Manual
     dlg.Height = min(820, SystemParameters.WorkArea.Height * 0.9)
     dlg.Tag = None
