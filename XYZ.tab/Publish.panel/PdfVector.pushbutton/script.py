@@ -336,12 +336,8 @@ def pick_export(sheets):
     from System.Windows import Thickness, FontWeights, Visibility
     from System.Windows.Controls import RadioButton, CheckBox, StackPanel, TextBlock, Button
 
-    saved = xyz_settings.get('pdf_modes') or {}
-    mode = saved.get(doc.Title)
     marked = set((xyz_settings.get('pdf_raster') or {}).get(doc.Title, []))
     subset = set(iv(s.Id) for s in sheets if s.UniqueId in marked)
-    if mode not in ('vector', 'hybrid', 'raster'):
-        mode = 'raster' if len(subset) == len(sheets) else 'hybrid'
     if len(subset) == len(sheets):
         subset.clear()
     dpi = 600 if xyz_settings.get('pdf_vector_dpi') == 600 else 300
@@ -370,10 +366,13 @@ def pick_export(sheets):
         return radio
 
     dlg.add_text(u'Режим экспорта', size=14).FontWeight = FontWeights.SemiBold
-    modes = [
-        option(dlg.body, 'mode', u'Векторный  ·  максимум деталей', u'Чёткие линии при увеличении. Сложные связи печатаются дольше.', 'vector'),
-        option(dlg.body, 'mode', u'Гибридный  ·  быстрее при повторном выпуске с готовым фоном', u'Связи — фоном, сети и текст — вектором. Для скорости выберите 300 dpi.', 'hybrid'),
-        option(dlg.body, 'mode', u'Растровый  ·  обычно самый быстрый для первого выпуска', u'Лист одной картинкой. Обычно файл меньше. Поиска по тексту нет.', 'raster')]
+    raster_mode = option(dlg.body, 'mode', u'Растровый  ·  самый быстрый для первого выпуска',
+                         u'Лист одной картинкой. Файл обычно меньше, поиск по тексту недоступен.', 'raster')
+    hybrid_mode = option(dlg.body, 'mode', u'Гибридный  ·  баланс скорости и качества',
+                         u'Связи — фоном, сети и текст — вектором. Готовый фон ускоряет печать.', 'hybrid')
+    vector_mode = option(dlg.body, 'mode', u'Векторный  ·  максимум деталей, самая долгая печать',
+                         u'Для мелких деталей и штриховок, которые важно видеть при увеличении.', 'vector')
+    modes = (raster_mode, hybrid_mode, vector_mode)
     quality = StackPanel()
     quality.Margin = Thickness(0, 14, 0, 0)
     dlg.body.Children.Add(quality)
@@ -397,9 +396,9 @@ def pick_export(sheets):
     dlg.body.Children.Add(mixed)
 
     def update(sender=None, event=None):
-        raster = bool(modes[2].IsChecked)
+        raster = bool(raster_mode.IsChecked)
         quality.Visibility = Visibility.Collapsed if raster else Visibility.Visible
-        refresh.Visibility = help_text.Visibility = Visibility.Visible if modes[1].IsChecked else Visibility.Collapsed
+        refresh.Visibility = help_text.Visibility = Visibility.Visible if hybrid_mode.IsChecked else Visibility.Collapsed
         mixed.Visibility = Visibility.Visible if not raster and len(sheets) > 1 else Visibility.Collapsed
         mixed.Content = u'Отдельные листы растром…   (%d из %d)' % (len(subset), len(sheets))
         dlg._s.Text = u'Выбрано листов — %d   ·   Растром целиком — %d' % (
@@ -410,7 +409,7 @@ def pick_export(sheets):
         if selected is not None:
             subset.clear()
             if len(selected) == len(sheets):
-                modes[2].IsChecked = True
+                raster_mode.IsChecked = True
             else:
                 subset.update(selected)
             update()
@@ -418,8 +417,7 @@ def pick_export(sheets):
     mixed.Click += edit_subset
     for radio in modes:
         radio.Checked += update
-        radio.IsChecked = radio.Tag == mode
-    update()
+    raster_mode.IsChecked = True
     dlg.add_button(u'Отмена', False, cancel=True)
     dlg.add_button(u'Выгрузить', True, primary=True)
     forms.adaptive(dlg, 'pdf_export', size=False)
@@ -429,8 +427,6 @@ def pick_export(sheets):
     mode = next(r.Tag for r in modes if r.IsChecked)
     dpi = 600 if high.IsChecked else 300
     try:
-        saved[doc.Title] = mode
-        xyz_settings.set('pdf_modes', saved)
         if mode != 'raster':
             xyz_settings.set('pdf_vector_dpi', dpi)
             if len(sheets) > 1:
@@ -544,7 +540,7 @@ def main():
     if not sheets:
         return
     if forms._test_log():
-        mode = forms._test_answer('hybrid')
+        mode = forms._test_answer('raster')
         if mode not in ('hybrid', 'vector', 'raster'):
             return
         choice = (mode, 300, False, set())
