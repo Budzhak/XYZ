@@ -794,7 +794,7 @@ def ensure_equipment_schedule(doc, sysname, label=None):
         hs = vs.GetTableData().GetSectionData(SectionType.Header)
         hs.SetCellType(hs.FirstRowNumber, hs.FirstColumnNumber, CellType.Text)
         hs.SetCellText(hs.FirstRowNumber, hs.FirstColumnNumber,
-                       u'Технические характеристики оборудования системы ' + (label or sysname))   # перенос — сам Revit; ширину в PDF правит «PDF вектор» (db 19.10)
+                       u'Технические характеристики оборудования системы ' + (label or sysname))   # перенос — сам Revit; ширину в PDF правит «PDF экспорт» (db 19.10)
     except Exception:
         pass
     # на лист — слева от ведомости участков

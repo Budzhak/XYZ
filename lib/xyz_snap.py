@@ -12,7 +12,7 @@
       Кэш: %APPDATA%\\XYZ_pdfsnap\\<модель>\\<id вида>.png + .json с ключом
       (масштаб, обрезка, шаблон, файлы связей и их даты). Ключ совпал — снимок не делается.
   place(doc, view, png, ...)  — на сам вид кладёт картинку фоном (под всем) точно в рамку
-      обрезки и скрывает на нём связи. Делать в откатываемой группе (кнопка «PDF вектор»).
+      обрезки и скрывает на нём связи. Делать в откатываемой группе (кнопка «PDF экспорт»).
 Транзакции открывает вызывающий (внутри TransactionGroup).
 """
 import os
@@ -31,7 +31,7 @@ from System.Collections.Generic import List
 
 PLAN_TYPES = (ViewType.FloorPlan, ViewType.CeilingPlan, ViewType.EngineeringPlan, ViewType.AreaPlan,
               ViewType.Section, ViewType.Elevation, ViewType.Detail)
-VERSION = 5      # Отдельный кэш только для фона векторных видов.
+VERSION = 6      # Снимок с исходной графикой вида, включая полутон связей.
 
 
 def _iv(eid):
@@ -121,6 +121,7 @@ def key_of(doc, view, lis, dpi):
     return json.dumps(dict(v=VERSION, view=_iv(view.Id), scale=int(view.Scale), dpi=dpi,
                            crop=[r(w), r(h), r(c.X), r(c.Y), r(c.Z), r(t.BasisX.X), r(t.BasisX.Y)],
                            tpl=_iv(view.ViewTemplateId), detail=str(view.DetailLevel),
+                           link_halftone=view.GetCategoryOverrides(ElementId(BuiltInCategory.OST_RvtLinks)).Halftone,
                            filters=len(list(view.GetFilters())), links=_link_files(doc, lis)),
                       sort_keys=True)
 
@@ -135,8 +136,7 @@ def _read(p):
 
 def snapshot(doc, view, links=None, dpi=200, force=False, log=None):
     """PNG только со связями вида, ровно в рамке обрезки. Возвращает (путь, из_кэша) или (None, причина).
-    Нужна открытая TransactionGroup у вызывающего: копия вида создаётся отдельной транзакцией
-    и пропадёт при откате группы (снимок в кэше останется)."""
+    Вызывающий код открывает TransactionGroup и откатывает её после печати. Снимок остаётся в кэше."""
     lis = visible_links(doc, view, links)
     if not lis:
         return None, u'связей на виде нет'
@@ -234,6 +234,17 @@ def place(doc, view, png, links=None, log=None):
     """Положить снимок фоном в рамку обрезки вида и скрыть на виде связи. Внутри открытой транзакции.
     Возвращает ImageInstance."""
     w, h, c, tr = _crop(view)
+    # Только для видов без своих изображений (проверено в direct_views).
+    # Меняем отдельный вид в откатываемой группе, не общий шаблон.
+    rc = ElementId(BuiltInCategory.OST_RasterImages)
+    if view.GetCategoryHidden(rc):
+        if view.ViewTemplateId != ElementId.InvalidElementId:
+            view.ViewTemplateId = ElementId.InvalidElementId
+        view.SetCategoryHidden(rc, False)
+        if view.GetCategoryHidden(rc):
+            raise ValueError(u'Категория снимка скрыта')
+        if log:
+            log(u'«%s»: временно включён фон связей на виде без своих изображений' % view.Name)
     it = ImageType.Create(doc, ImageTypeOptions(png, False, ImageTypeSource.Import))
     inst = ImageInstance.Create(doc, view, it.Id, ImagePlacementOptions(c, BoxPlacement.Center))
     try:

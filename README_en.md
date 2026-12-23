@@ -21,7 +21,13 @@ MEP tools for Revit: tags, schematics, plenum families, fabrication sketches, qu
 
 </div>
 
-![All 46 commands on the seven panels of the XYZ tab](docs/img/ribbon_en.png)
+![All 46 commands on the seven panels of the XYZ tab](docs/img/ribbon-pdf2-en_us.png)
+
+### [PDF Export 2.0](docs/Кнопки/PDF%20вектор.md)
+
+The **Publish** panel now offers **Vector**, **Hybrid** and **Raster** in one dialog. Previously called Vector PDF, the command can also rasterize individual sheets in a set. Choose 300 dpi for speed or 600 dpi for fine detail in the vector portion.
+
+On a test sheet with two views and an IFC link, the first hybrid export at 600 dpi took **1 min 20 s**, down from **6 min 58 s**. File size fell from **48.2 MB to 5.36 MB**. With cached link images the same sheet took **28 s** at 600 dpi and **20 s** at 300 dpi. Results vary by model and hardware.
 
 ## Contents
 
@@ -46,7 +52,7 @@ The **XYZ** tab in Revit has 46 commands across seven panels.
 | **Model** | routing alignment, plenums, air handling units, sketches, links, 3D views, quantities, names, volumes and air balance |
 | **Explode** | exploded views by connections |
 | **Annotate** | tags and leaders, numbering, refrigerant runs and untagged pipe runs |
-| **Publish** | sheet contents, renumbering, vector PDF and symbol legends |
+| **Publish** | sheet contents, renumbering, PDF export in three modes and symbol legends |
 | **Exchange** | schedules ⇄ Excel, schedule formatting, screen recording |
 | **New Year** | show or hide holiday decorations on the ribbon |
 
@@ -114,7 +120,7 @@ Start Revit — the **pyRevit** tab appears on the ribbon.
 
 The **XYZ** tab appears at the end of the ribbon. To place it right after **Insert**, set `"tab_after_insert": true` in `%APPDATA%\pyRevit\xyz_settings.json` and Reload.
 
-### 4. Vector PDF (optional)
+### 4. PDF Export (optional)
 
 PDF optimisation runs in a separate Python 3 ([python.org](https://www.python.org/downloads/windows/)) with:
 ```
@@ -183,7 +189,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 |:-:|---|---|:-:|
 | <img src="docs/img/icons_bg/Опись%20листов.png" width="32"> | [Sheet Contents](docs/Кнопки/Опись%20листов.md) | sheet contents → Excel | [▶](docs/img/gif/Опись%20листов.gif) |
 | <img src="docs/img/icons_bg/По%20порядку.png" width="32"> | [Renumber Sheets](docs/Кнопки/По%20порядку.md) | sheet numbers in order within Project Browser groups, with a preview | [▶](docs/img/gif/По%20порядку.gif) |
-| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [Vector PDF](docs/Кнопки/PDF%20вектор.md) | combines vector and raster sheets into one PDF | [▶](docs/img/gif/PDF%20вектор.gif) |
+| <img src="docs/img/icons_bg/PdfVector.png" width="32"> | [PDF Export](docs/Кнопки/PDF%20вектор.md) | vector, hybrid and raster output with per-sheet raster options | [Preview](docs/img/pdf-export-2.png) |
 | <img src="XYZ.tab/Publish.panel/Legenda.pushbutton/icon.png" width="32"> | **Symbol Legend** | Create a legend of element types visible on the selected sheets. | |
 
 ### Exchange
@@ -212,6 +218,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 
 | Date | What |
 |---|---|
+| 23.12.2026 | [PDF Export 2.0](docs/Кнопки/PDF%20вектор.md) adds three modes, mixed sets and a speed or detail choice. Update with **pyRevit → Reload**. |
 | 21.12.2026 | **XYZ is in the pyRevIt 7.1.0 extension list** — install with one click (pyRevIt → **Extensions** → XYZ → Install Extension): no Git URL to paste, no ZIP archive, no commands |
 | 10 Nov 2026 | new button [Declutter Tags](docs/Кнопки/Марки%20без%20наездов.md); [Straight Leader](docs/Кнопки/Прямая%20выноска.md): a click beyond the segment end still gives a straight leader; [Space Volumes](docs/Кнопки/Объёмы.md): a new shared parameter shows up in the list at once |
 | Nov 2026 | [Screen Recorder](docs/Кнопки/Запись.md) button (Exchange panel); pyRevit 7.0.0 support |
@@ -225,7 +232,7 @@ All versions are on the [Releases](https://github.com/Budzhak/XYZ/releases) page
 
 - The tab doesn't appear or buttons fail: close Revit, delete `%APPDATA%\pyRevit\Extensions\XYZ.extension` and install XYZ again as described in [Installation](#installation).
 - Settings live in `%APPDATA%\pyRevit\xyz_settings.json`; deleting it resets the extension to its defaults.
-- Vector PDF exports without optimisation — check that Python 3 and the libraries are installed (installation step 4).
+- PDF Export exports without optimisation — check that Python 3 and the libraries are installed (installation step 4).
 
 ## License
 

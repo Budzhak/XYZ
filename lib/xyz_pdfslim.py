@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""XYZ · «PDF вектор» — доводка PDF после экспорта из Revit (обычный Python 3, не pyRevit).
+"""XYZ · «PDF экспорт» — доводка PDF после экспорта из Revit (обычный Python 3, не pyRevit).
 
-Запускается кнопкой «PDF вектор» в фоне:   py xyz_pdfslim.py <job.json>
+Запускается кнопкой «PDF экспорт» в фоне:   py xyz_pdfslim.py <job.json>
 job.json: {"raw": [пути PDF по листам по порядку], "out": итоговый PDF,
            "slim": true/false, "combine": true/false, "tol_mm": 0.02, "speck_mm": 0.05,
            "title": "...", "keep_raw": false}
@@ -583,11 +583,13 @@ def slim_file(args):
     do_slim = args[6] if len(args) > 6 else True
     white = args[7] if len(args) > 7 else False
     import pikepdf
-    try:
-        import shapely  # noqa
-        shapely_ok = True
-    except Exception:
-        shapely_ok = False
+    shapely_ok = False
+    if do_slim:
+        try:
+            import shapely  # noqa
+            shapely_ok = True
+        except Exception:
+            pass
     t0 = time.time(); pdf = pikepdf.open(src); info = []
     for page in pdf.pages:
         cs = page.obj.Contents
@@ -604,7 +606,9 @@ def slim_file(args):
         ntext = 0
         if ids:
             try:
-                if huge:
+                # Для тяжёлых листов в режиме «только ведомости» не строить
+                # Python-объекты для всех штрихов ради отдельных текстовых строк.
+                if huge or (not do_slim and size > 4e6 and b' BMC' in data and b'\nBT\n' in data):
                     fixed, ntext = fix_text_big(pikepdf, pdf, page, data, ids, fx)
                 else:
                     fixed, ntext = fix_text(pikepdf, page, ids, fx)
@@ -799,7 +803,7 @@ class Progress(object):
             r.configure(bg='#F4F6F4')
             w, h = 460, 130
             r.geometry('%dx%d+%d+%d' % (w, h, r.winfo_screenwidth() - w - 40, r.winfo_screenheight() - h - 90))
-            tk.Label(r, text='PDF вектор — доводка альбома (Revit свободен)', bg='#1E2A22', fg='white',
+            tk.Label(r, text='PDF экспорт — доводка альбома (Revit свободен)', bg='#1E2A22', fg='white',
                      font=('Segoe UI', 10, 'bold'), anchor='w', padx=10, pady=6).pack(fill='x')
             self.var = tk.StringVar(value='Запуск…')
             tk.Label(r, textvariable=self.var, bg='#F4F6F4', font=('Segoe UI', 9), anchor='w',
@@ -943,7 +947,9 @@ def run_tasks(tasks, job, log, failed, prog=None):
             with open(arg, 'w', encoding='utf-8') as f:
                 json.dump(list(t), f, ensure_ascii=False)
             flags = 0x08000000 if os.name == 'nt' else 0          # без окна консоли
-            p = subprocess.Popen([sys.executable, me, '--one', arg], creationflags=flags)
+            # Листы уже обрабатываются параллельно. Не создавать пул BLAS на каждом.
+            env = dict(os.environ, OPENBLAS_NUM_THREADS='1')
+            p = subprocess.Popen([sys.executable, me, '--one', arg], creationflags=flags, env=env)
             running.append((p, t, time.time()))
         if prog is not None:
             nd = len(done) + len(failed)
@@ -979,7 +985,7 @@ def main(job_path):
         with open(log_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(lines))
     t0 = time.time()
-    raw = job['raw']; title = job.get('title', 'PDF вектор')
+    raw = job['raw']; title = job.get('title', 'PDF экспорт')
     try:
         import pikepdf
     except Exception:
@@ -1070,4 +1076,4 @@ if __name__ == '__main__':
                 f.write(err)
         except Exception:
             pass
-        message('Ошибка доводки PDF:\n' + err[-1500:], 'PDF вектор')
+        message('Ошибка доводки PDF:\n' + err[-1500:], 'PDF экспорт')

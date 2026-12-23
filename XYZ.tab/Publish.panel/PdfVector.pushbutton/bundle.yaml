@@ -1,9 +1,9 @@
 title:
-  ru: "PDF\nвектор"
-  en_us: "Vector\nPDF"
+  ru: "PDF\nэкспорт"
+  en_us: "PDF\nExport"
 tooltip:
-  ru: 'Собирает альбом PDF. Отметьте тяжёлые листы для растровой печати целиком. Остальные листы печатаются в векторном режиме с сохранением видимых PDF-подложек. Изменения модели откатываются.'
-  en_us: 'Combine sheets into one PDF. Check individual sheets for full-page raster export. Other sheets use vector mode with visible PDF underlays preserved.'
+  ru: 'Соберите альбом PDF. Векторный режим сохраняет линии и текст, гибридный ускоряет печать связей за счёт растрового фона, растровый выводит лист целиком как изображение. Для отдельных листов альбома можно выбрать растр. Векторная часть — 300 dpi для скорости или 600 dpi для мелких деталей.'
+  en_us: 'Export sheets as a single PDF. Choose Vector for linework and text, Hybrid for faster link backgrounds, or Raster for full-page images. Individual sheets can be rasterized. Choose 300 dpi for speed or 600 dpi for fine detail.'
 author: db
-version: 1.2.0
+version: 2.0.0
 icon: icon.png

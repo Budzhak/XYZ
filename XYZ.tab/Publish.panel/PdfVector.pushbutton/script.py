@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""PDF вектор. Отмеченные листы печатаются целиком в растр без замены графики.
-Остальные — с векторной доводкой и фоновыми снимками связей, где они подходят.
+"""PDF экспорт. Отмеченные листы печатаются целиком в растр без замены графики.
+В гибридном режиме снимки связей используются там, где их можно разместить.
 Временные изменения графики откатываются перед сборкой альбома.
 """
 import os
@@ -27,7 +27,7 @@ import xyz_snap
 
 doc = revit.doc
 uidoc = revit.uidoc
-TITLE = u'PDF вектор'
+TITLE = u'PDF экспорт'
 
 # параметры «Графика» (Параметры отображения графики) — всё, что может включить растр
 # «Модель» (стиль, рёбра, силуэты…) НЕ берём из шаблона: в ней хранится, что видно на схемах;
@@ -92,36 +92,21 @@ def pick_sheets():
 
 
 # ---------------------------------------------------------------- листы «растром» (помечает db)
-def pick_raster(sheets):
-    import xyz_settings
+def pick_raster(sheets, selected=None):
     from pyrevit import forms as _pf
-    key = doc.Title
-    allm = xyz_settings.get('pdf_raster') or {}
-    marked = set(allm.get(key, []))
+    selected = selected or set()
     items = []
     for s in sheets:
         c = collection(s)
         it = _pf.TemplateListItem(u'%s%s - %s' % (u'[%s]  ' % c if c else u'', s.SheetNumber, s.Name),
-                                  checked=s.UniqueId in marked)
+                                  checked=iv(s.Id) in selected)
         it.sheet = s
         items.append(it)
-    res = forms.SelectFromList.show(items, multiselect=True, title=u'Какие листы — растром',
-                                    button_name=u'Дальше', return_all=True)
+    res = forms.SelectFromList.show(items, multiselect=True, title=u'Отдельные листы растром',
+                                    button_name=u'Готово', return_all=True)
     if res is None:
         return None
-    ras = set()
-    for it in res:
-        if it.state:
-            ras.add(iv(it.sheet.Id))
-            marked.add(it.sheet.UniqueId)
-        else:
-            marked.discard(it.sheet.UniqueId)
-    allm[key] = sorted(marked)
-    try:
-        xyz_settings.set('pdf_raster', allm)
-    except Exception:
-        pass
-    return ras
+    return set(iv(it.sheet.Id) for it in res if it.state)
 
 
 # ---------------------------------------------------------------- тяжёлые листы
@@ -130,10 +115,12 @@ PLAN_TYPES = (DB.ViewType.FloorPlan, DB.ViewType.CeilingPlan, DB.ViewType.Engine
 
 
 def direct_views(sheets):
-    """Виды для прямой печати. Значение — число PDF, ноль при скрытой категории растра."""
+    """Виды для прямой печати. Значение — число PDF, ноль при наличии скрытых изображений."""
     by_owner = {}
+    image_owners = set()
     types = {}
     for im in DB.FilteredElementCollector(doc).OfClass(DB.ImageInstance):
+        image_owners.add(iv(im.OwnerViewId))
         tid = im.GetTypeId()
         key = iv(tid)
         if key not in types:
@@ -163,15 +150,19 @@ def direct_views(sheets):
             v = doc.GetElement(vid)
             if v is None or v.ViewType not in PLAN_TYPES:
                 continue
-            # Иначе размещение снимка потребует показать все скрытые изображения.
+            # У основного вида и зависимых видов могут быть общие изображения.
+            # При скрытой категории не включать их вместе со снимком связей.
+            primary = v.GetPrimaryViewId()
+            parent = v if primary == DB.ElementId.InvalidElementId else doc.GetElement(primary)
+            owners = {k, iv(parent.Id)}
+            owners.update(iv(dep) for dep in parent.GetDependentViewIds())
             if v.GetCategoryHidden(rc):
-                result[k] = 0
+                if not owners.isdisjoint(image_owners):
+                    result[k] = 0
                 continue
-            if not by_owner:
-                continue
-            ids = by_owner.get(k, set()) | by_owner.get(iv(v.GetPrimaryViewId()), set())
-            for dep in v.GetDependentViewIds():
-                ids = ids | by_owner.get(iv(dep), set())
+            ids = set()
+            for owner in owners:
+                ids.update(by_owner.get(owner, ()))
             if not ids:
                 continue
             try:
@@ -340,7 +331,136 @@ def hide_guides(sheets):
     return n
 
 
-def export_options():
+def pick_export(sheets):
+    import xyz_settings
+    from System.Windows import Thickness, FontWeights, Visibility
+    from System.Windows.Controls import RadioButton, CheckBox, StackPanel, TextBlock, Button
+
+    saved = xyz_settings.get('pdf_modes') or {}
+    mode = saved.get(doc.Title)
+    marked = set((xyz_settings.get('pdf_raster') or {}).get(doc.Title, []))
+    subset = set(iv(s.Id) for s in sheets if s.UniqueId in marked)
+    if mode not in ('vector', 'hybrid', 'raster'):
+        mode = 'raster' if len(subset) == len(sheets) else 'hybrid'
+    if len(subset) == len(sheets):
+        subset.clear()
+    dpi = 600 if xyz_settings.get('pdf_vector_dpi') == 600 else 300
+    dlg = forms._Dialog(TITLE, width=506)
+    dlg._s.Visibility = Visibility.Visible
+
+    def option(parent, group, title, hint, value):
+        radio = RadioButton()
+        radio.GroupName = group
+        radio.Tag = value
+        radio.Margin = Thickness(0, 9, 0, 1)
+        lines = StackPanel()
+        head = TextBlock()
+        head.Text = title
+        head.FontWeight = FontWeights.SemiBold
+        lines.Children.Add(head)
+        if hint:
+            note = TextBlock()
+            note.Text = hint
+            note.FontSize = 12
+            note.Foreground = forms._brush('#48594D')
+            note.Margin = Thickness(0, 2, 0, 0)
+            lines.Children.Add(note)
+        radio.Content = lines
+        parent.Children.Add(radio)
+        return radio
+
+    dlg.add_text(u'Режим экспорта', size=14).FontWeight = FontWeights.SemiBold
+    modes = [
+        option(dlg.body, 'mode', u'Векторный', u'Чёткие линии при увеличении. Сложные связи печатаются дольше.', 'vector'),
+        option(dlg.body, 'mode', u'Гибридный  ·  рекомендуем', u'Связи — фоном, сети, марки и текст — вектором, где позволяет вид.', 'hybrid'),
+        option(dlg.body, 'mode', u'Растровый', u'Лист одной картинкой. Обычно файл меньше. Поиска по тексту нет.', 'raster')]
+    quality = StackPanel()
+    quality.Margin = Thickness(0, 14, 0, 0)
+    dlg.body.Children.Add(quality)
+    label = TextBlock()
+    label.Text = u'Качество векторной части'
+    label.FontSize = 14
+    label.FontWeight = FontWeights.SemiBold
+    quality.Children.Add(label)
+    fast = option(quality, 'dpi', u'Самый быстрый  ·  300 dpi', u'Для обычных планов и промежуточных выпусков.', 300)
+    high = option(quality, 'dpi', u'Максимальная детализация  ·  600 dpi', u'Для мелких деталей и плотных штриховок. Печать дольше.', 600)
+    fast.IsChecked = dpi == 300
+    high.IsChecked = dpi == 600
+    refresh = CheckBox()
+    refresh.Content = u'Обновить снимки связей'
+    refresh.Margin = Thickness(0, 13, 0, 0)
+    dlg.body.Children.Add(refresh)
+    help_text = dlg.add_text(u'Включите, если изменились связи или их видимость. С готовыми снимками печать быстрее.', size=12)
+    help_text.Margin = Thickness(23, 3, 0, 0)
+    mixed = Button()
+    mixed.Margin = Thickness(0, 13, 0, 0)
+    dlg.body.Children.Add(mixed)
+
+    def update(sender=None, event=None):
+        raster = bool(modes[2].IsChecked)
+        quality.Visibility = Visibility.Collapsed if raster else Visibility.Visible
+        refresh.Visibility = help_text.Visibility = Visibility.Visible if modes[1].IsChecked else Visibility.Collapsed
+        mixed.Visibility = Visibility.Visible if not raster and len(sheets) > 1 else Visibility.Collapsed
+        mixed.Content = u'Отдельные листы растром…   (%d из %d)' % (len(subset), len(sheets))
+        dlg._s.Text = u'Выбрано листов — %d   ·   Растром целиком — %d' % (
+            len(sheets), len(sheets) if raster else len(subset))
+
+    def edit_subset(sender, event):
+        selected = pick_raster(sheets, subset)
+        if selected is not None:
+            subset.clear()
+            if len(selected) == len(sheets):
+                modes[2].IsChecked = True
+            else:
+                subset.update(selected)
+            update()
+
+    mixed.Click += edit_subset
+    for radio in modes:
+        radio.Checked += update
+        radio.IsChecked = radio.Tag == mode
+    update()
+    dlg.add_button(u'Отмена', False, cancel=True)
+    dlg.add_button(u'Выгрузить', True, primary=True)
+    forms.adaptive(dlg, 'pdf_export', size=False)
+    dlg.ShowDialog()
+    if not dlg.response:
+        return None
+    mode = next(r.Tag for r in modes if r.IsChecked)
+    dpi = 600 if high.IsChecked else 300
+    try:
+        saved[doc.Title] = mode
+        xyz_settings.set('pdf_modes', saved)
+        if mode != 'raster':
+            xyz_settings.set('pdf_vector_dpi', dpi)
+            if len(sheets) > 1:
+                allm = xyz_settings.get('pdf_raster') or {}
+                marked.difference_update(s.UniqueId for s in sheets)
+                marked.update(s.UniqueId for s in sheets if iv(s.Id) in subset)
+                allm[doc.Title] = sorted(marked)
+                xyz_settings.set('pdf_raster', allm)
+    except Exception:
+        pass  # Не прерывать выпуск, если настройки недоступны.
+    return mode, dpi, bool(mode == 'hybrid' and refresh.IsChecked), subset
+
+
+def export_plan(sheets, mode, subset):
+    ras = set(iv(s.Id) for s in sheets if mode == 'raster' or iv(s.Id) in subset)
+    vector = [s for s in sheets if iv(s.Id) not in ras]
+    pdf = direct_views(vector) if vector else {}
+    direct = set(pdf)
+    direct.update(iv(v) for s in sheets if iv(s.Id) in ras for v in s.GetAllPlacedViews())
+    links, plan = [], []
+    if mode == 'hybrid' and vector:
+        links = list(DB.FilteredElementCollector(doc).OfClass(DB.RevitLinkInstance))
+        plan = [(s, v) for s in vector for v in xyz_snap.link_views(doc, s, links, direct)]
+        # Сохранить исходный полутон связей, защитить общие шаблоны от prepare_views.
+        direct.update(iv(v.Id) for _, v in plan)
+    return ras, vector, pdf, direct, links, plan
+
+
+
+def export_options(dpi):
     o = DB.PDFExportOptions()
     o.Combine = True
     o.HideCropBoundaries = True
@@ -350,6 +470,7 @@ def export_options():
     o.ZoomPercentage = 100
     o.ColorDepth = DB.ColorDepthType.Color
     o.RasterQuality = DB.RasterQualityType.High
+    o.ExportQuality = DB.PDFExportQualityType.DPI600 if dpi == 600 else DB.PDFExportQualityType.DPI300
     o.AlwaysUseRaster = False
     return o
 
@@ -422,26 +543,18 @@ def main():
     sheets = pick_sheets()
     if not sheets:
         return
-    ras = pick_raster(sheets)
-    if ras is None:
+    if forms._test_log():
+        mode = forms._test_answer('hybrid')
+        if mode not in ('hybrid', 'vector', 'raster'):
+            return
+        choice = (mode, 300, False, set())
+    else:
+        choice = pick_export(sheets)
+    if choice is None:
         return
-    vector = [s for s in sheets if iv(s.Id) not in ras]
-    links = list(DB.FilteredElementCollector(doc).OfClass(DB.RevitLinkInstance)) if vector else []
-    pdf = direct_views(vector) if vector else {}
-    direct = set(pdf)
-    # Не менять шаблоны, общие с растровыми листами, даже в смешанном альбоме.
-    direct.update(iv(v) for s in sheets if iv(s.Id) in ras for v in s.GetAllPlacedViews())
-    plan = [(s, v) for s in vector for v in xyz_snap.link_views(doc, s, links, direct)]
+    mode, dpi, fresh, subset = choice
+    ras, vector, pdf, direct, links, plan = export_plan(sheets, mode, subset)
     heavy = set(iv(s.Id) for s, v in plan)
-    GO = u'Выгрузить'
-    FRESH = u'Выгрузить, снимки подложек сделать заново'
-    msg = u'Листов: %d. Растром целиком: %d. Векторный режим: %d.' % (len(sheets), len(ras), len(vector))
-    if heavy:
-        msg += u'\nЛистов со снимками связей: %d. Обновите снимки, если графика изменилась.' % len(heavy)
-    res = forms.CommandSwitchWindow.show([GO, FRESH] if heavy else [GO], title=TITLE, message=msg)
-    if not res:
-        return
-    fresh = (res == FRESH)
     flat = True
     slim = True
     one = True
@@ -476,7 +589,7 @@ def main():
     fallback = set()    # листы, где снимок не вышел → растр
     nviews = nshade = 0
     err = None
-    tg = DB.TransactionGroup(doc, u'XYZ: PDF вектор (откат)')
+    tg = DB.TransactionGroup(doc, u'XYZ: PDF экспорт (откат)')
     tg.Start()
     try:
         t = DB.Transaction(doc, u'Подготовка видов к векторному PDF')
@@ -533,11 +646,10 @@ def main():
                     log(u'лист %s: %s — резервная растровая печать' % (sheet.SheetNumber, ex))
             log(u'снимков: новых %d, из кэша %d, %.1f с' % (nsnap[0], nsnap[1], time.time() - t0))
         raster_ids = ras | fallback
-        opts = export_options()
-        ropts = export_options()
+        opts = export_options(dpi)
+        ropts = export_options(300)
         ropts.AlwaysUseRaster = True
         ropts.RasterQuality = DB.RasterQualityType.Medium
-        ropts.ExportQuality = DB.PDFExportQualityType.DPI300
         # Revit может объединять только листы с одинаковыми параметрами печати.
         jobs = [[s] for s in sheets]
         if py is None and (not raster_ids or len(raster_ids) == len(sheets)):
@@ -550,7 +662,7 @@ def main():
             ts = time.time()
             is_raster = iv(s.Id) in raster_ids
             path = os.path.join(rawdir, name + u'.pdf')
-            log(u'лист %s «%s»: %s' % (s.SheetNumber, s.Name, u'растр' if is_raster else u'вектор'))
+            log(u'лист %s «%s»: %s' % (s.SheetNumber, s.Name, u'растр' if is_raster else (u'гибрид, %d dpi' if iv(s.Id) in heavy else u'вектор, %d dpi') % dpi))
             made = False
             if is_raster and fast:
                 try:
