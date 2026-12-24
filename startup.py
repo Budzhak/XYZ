@@ -4,8 +4,8 @@
 pyRevit выполняет этот файл при запуске Revit и при каждом Reload.
 В заголовок вкладки (mStackPanel кнопки вкладки) перед текстом
 вставляется картинка tab_icon.png из папки расширения.
-Таймер (раз в 3 с) работает, только пока значок, панель на «Изменить | …»
-и (если включено) порядок вкладок не встали на место, — потом останавливается.
+Правый щелчок по логотипу открывает выбор места вкладки.
+После настройки ленты таймер переходит на редкую проверку.
 """
 import os
 import sys
@@ -186,7 +186,40 @@ MARK = 'db_tab_icon'
 KEY = 'db_tab_icon_timer'
 SIZE = 16
 
-_state = {'panel': None}
+_state = {'panel': None, 'icon': None}
+
+try:
+    sys.modules.pop('xyz_tab_order', None)
+    sys.modules.pop('xyz_settings', None)
+    import xyz_tab_order
+    import xyz_settings
+except Exception:
+    _log('tab settings: ' + traceback.format_exc())
+
+
+def _ensure_tab_order(*args):
+    try:
+        value = xyz_tab_order.preference(xyz_settings.load())
+        _done['tab'] = xyz_tab_order.place(ComponentManager.Ribbon, value)
+    except Exception:
+        _log('tab order: ' + traceback.format_exc())
+
+
+def _bind_tab_menu(img, ribbon):
+    if _state['icon'] is img:
+        return
+    try:
+        ru = str(__revit__.Application.Language) == 'Russian'
+    except Exception:
+        ru = True
+    try:
+        img.ContextMenu = xyz_tab_order.menu_for(
+            ribbon, xyz_settings, _ensure_tab_order, _log, ru)
+        img.ToolTip = (u'Правый щелчок — расположение вкладки XYZ' if ru else
+                       u'Right-click to choose the XYZ tab position')
+        _state['icon'] = img
+    except Exception:
+        _log('tab menu: ' + traceback.format_exc())
 
 
 def _bitmap():
@@ -232,6 +265,7 @@ def _find_panel(root, tab):
 def _has_icon(panel):
     for ch in panel.Children:
         if getattr(ch, 'Tag', None) == MARK:
+            _bind_tab_menu(ch, ComponentManager.Ribbon)
             return True
     return False
 
@@ -277,6 +311,7 @@ def ensure_icon(*args):
         if isinstance(panel, StackPanel):
             panel.Orientation = Orientation.Horizontal
         panel.Children.Insert(0, img)
+        _bind_tab_menu(img, ribbon)
         _done['icon'] = True
         try:
             panel.Unloaded += _restart_timer   # Revit пересоздал заголовок (сворачивание ленты, тема) — проверить снова
@@ -317,7 +352,6 @@ try:
     _lib = os.path.join(_here, 'lib')
     if _lib not in sys.path:
         sys.path.append(_lib)
-    sys.modules.pop('xyz_settings', None)
     import xyz_settings
     if xyz_settings.get('elev_marks_auto'):
         sys.modules.pop('xyz_elev_marks', None)
@@ -377,50 +411,7 @@ except Exception:
 
 
 # ------------------------------------------------------------------
-# Вкладка «XYZ» — сразу после «Вставить» (db, 18.10.2026). С 24.12.2026 — у всех
-# по умолчанию; выключается настройкой xyz_settings 'tab_after_insert': false.
-# Revit ставит вкладки надстроек в конец; переносим и следим тем же таймером
-# (после Reload pyRevit или загрузки других надстроек вкладка снова уезжает в конец).
-# ------------------------------------------------------------------
-AFTER_TAB = u'Insert'
-
-
-def _ensure_tab_order(*args):
-    try:
-        import xyz_settings
-        if not xyz_settings.get('tab_after_insert'):
-            _done['tab'] = True               # выключено настройкой — порядок вкладок не трогаем
-            return
-        ribbon = ComponentManager.Ribbon
-        if ribbon is None:
-            return
-        tabs = ribbon.Tabs
-        xyz_tab = ins = -1
-        for i in range(tabs.Count):
-            tid = tabs[i].Id
-            if tid == TAB_ID:
-                xyz_tab = i
-            elif tid == AFTER_TAB:
-                ins = i
-        if xyz_tab >= 0 and xyz_tab == ins + 1:
-            _done['tab'] = True
-            return
-        if xyz_tab < 0 or ins < 0:
-            return
-        # Move() Revit не перерисовывает (вкладка остаётся в конце) — только Remove + Insert
-        tab = tabs[xyz_tab]
-        active = ribbon.ActiveTab
-        tabs.Remove(tab)
-        for i in range(tabs.Count):
-            if tabs[i].Id == AFTER_TAB:
-                tabs.Insert(i + 1, tab)
-                break
-        try:
-            ribbon.ActiveTab = active
-        except Exception:
-            pass
-    except Exception:
-        _log('tab order: ' + traceback.format_exc())
+# Положение вкладки обновляем тем же таймером, что и значок.
 
 
 try:
