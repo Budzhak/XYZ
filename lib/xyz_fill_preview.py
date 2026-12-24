@@ -102,11 +102,12 @@ def _lines(grids, model, width=130.0, height=13.0):
                 return
 
 
-def _draw(grids, model):
+def _draw(grids, model, mask=False):
+    height = 22.0 if mask else 13.0
     geom = StreamGeometry()
     ctx = geom.Open()
     try:
-        for x1, y1, x2, y2 in _lines(grids, model):
+        for x1, y1, x2, y2 in _lines(grids, model, height=height):
             ctx.BeginFigure(Point(x1, y1), False, False)
             ctx.LineTo(Point(x2, y2), True, False)
     finally:
@@ -115,19 +116,20 @@ def _draw(grids, model):
     group = DrawingGroup()
     dc = group.Open()
     try:
-        dc.DrawRectangle(Brushes.White, None, Rect(0, 0, 130, 13))
+        if not mask:
+            dc.DrawRectangle(Brushes.White, None, Rect(0, 0, 130, height))
         dc.DrawGeometry(None, Pen(Brushes.Black, 0.85), geom)
     finally:
         dc.Close()
     brush = DrawingBrush(group)
     brush.ViewboxUnits = BrushMappingMode.Absolute
-    brush.Viewbox = Rect(0, 0, 130, 13)
+    brush.Viewbox = Rect(0, 0, 130, height)
     brush.Stretch = Stretch.UniformToFill
     brush.Freeze()
     return brush
 
 
-def _lazy(pattern, model):
+def _lazy(pattern, model, mask=False):
     # GetFillPattern returns a copy. Read its grids only for visible rows.
     def make():
         try:
@@ -138,7 +140,7 @@ def _lazy(pattern, model):
                 origin = grid.Origin
                 grids.append((grid.Angle, grid.Offset, grid.Shift, origin.U, origin.V,
                               tuple(grid.GetSegments())))
-            return _draw(grids, model) if grids else Brushes.Transparent
+            return _draw(grids, model, mask) if grids else Brushes.Transparent
         except Exception:
             return Brushes.Transparent  # Leave the name selectable.
     return _LazyBrush(Func[Brush](make))
@@ -147,9 +149,12 @@ def _lazy(pattern, model):
 class Samples(object):
     def __init__(self):
         self.rows = {}
+        self.masks = {}
 
     def add(self, key, label, pattern, model):
         self.rows[key] = _Row(label, _lazy(pattern, model))
+        # Transparent strokes allow a coloured foreground over a separate fill.
+        self.masks[key] = _lazy(pattern, model, True)
 
     def configure(self, combo):
         ScrollViewer.SetCanContentScroll(combo, True)

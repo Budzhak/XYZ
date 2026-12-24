@@ -19,8 +19,9 @@ from pyrevit import revit
 import xyz_forms as forms
 from Autodesk.Revit.DB import (BuiltInParameter, ElementId, RevitLinkInstance, Transaction, Color,
                                OverrideGraphicSettings, FilteredElementCollector, FillPatternElement,
-                               FillPatternTarget, LinePatternElement)
-from Autodesk.Revit.UI import ColorSelectionDialog, ItemSelectionDialogResult, FilterDialog
+                               FillPatternTarget, LinePatternElement, FilterElement)
+from Autodesk.Revit.UI import (ColorSelectionDialog, ItemSelectionDialogResult, FilterDialog,
+                               RevitCommandId, PostableCommand)
 from Autodesk.Revit.UI.Selection import ObjectType
 from Autodesk.Revit.Exceptions import OperationCanceledException
 import System
@@ -28,7 +29,8 @@ from System.Windows import (Thickness, TextWrapping, VerticalAlignment, Horizont
                             FontWeights, GridLength, GridUnitType, Visibility, SizeToContent, SystemParameters)
 from System.Windows.Controls import (Border, StackPanel, TextBlock, CheckBox, ScrollViewer,
                                      ScrollBarVisibility, Grid, ColumnDefinition, Orientation,
-                                     Button, ComboBox, ComboBoxItem, Slider, WrapPanel, DockPanel, Dock)
+                                     Button, ComboBox, ComboBoxItem, Slider, WrapPanel, DockPanel, Dock,
+                                     TextBox, ListBox, ListBoxItem)
 from System.Windows.Input import Cursors, Keyboard, ModifierKeys
 
 sys.modules.pop('xyz_filters', None)
@@ -44,13 +46,39 @@ view = doc.ActiveView
 TITLE = u'Чей фильтр'
 
 
+def editor_filter_id(fid):
+    # Revit 2025 может отвергнуть InvalidElementId даже при наличии фильтров.
+    if fid is not None and isinstance(doc.GetElement(fid), FilterElement):
+        return fid
+    for r in rows:
+        if r['kind'] == 'flt' and isinstance(doc.GetElement(r['fid']), FilterElement):
+            return r['fid']
+    for f in FilteredElementCollector(doc).OfClass(FilterElement):
+        if not xyz_fade.is_helper(f):
+            return f.Id
+    return None
+
+
 def go_filters(fid=None):
     """Закрыть окно XYZ до запуска штатного редактора в том же контексте Revit."""
     if pending() and forms.alert(u'Есть неприменённые изменения. Применить их перед переходом в «Фильтры»?',
                                  title=TITLE, yes=True, no=True):
         if not apply_changes():
             return
-    dlg.Tag = fid if fid is not None else ElementId.InvalidElementId
+    selected = editor_filter_id(fid)
+    if selected is None:
+        # Без фильтров в проекте запускаем штатную команду после выхода из XYZ.
+        # Перегрузка FilterDialog(doc, name) создала бы лишний фильтр.
+        try:
+            cmd = RevitCommandId.LookupPostableCommandId(PostableCommand.Filters)
+            if not uidoc.Application.CanPostCommand(cmd):
+                forms.alert(u'Команда «Фильтры» сейчас недоступна в Revit.', title=TITLE)
+                return
+            uidoc.Application.PostCommand(cmd)
+        except Exception as ex:
+            forms.alert(u'Не удалось открыть «Фильтры» Revit.\n%s' % ex, title=TITLE)
+            return
+    dlg.Tag = selected
     dlg.Close()
 
 
@@ -519,6 +547,241 @@ def check(cur, text, on_change, tip=None):
     return c
 
 
+def matches_name(name, query):
+    name = name.lower()
+    return all(word in name for word in query.lower().split())
+
+
+def sample_caption(text, size=12):
+    label = TextBlock()
+    label.Text = text
+    label.FontSize = size
+    label.TextWrapping = TextWrapping.Wrap
+    label.VerticalAlignment = VerticalAlignment.Center
+    return label
+
+
+def sample_keys(d, side, part):
+    # В отдельных ячейках видны даже отключённые настройки.
+    if part:
+        return [side + part]
+    return [side + layer for layer in ('bg', 'fg') if d[side + layer + '_vis']]
+
+
+def sample_patch(d, side, part):
+    line = 'pl' if side == 's' else 'cl'
+    keys = sample_keys(d, side, part)
+    off = not keys or (part and not d[keys[0] + '_vis'])
+    frame = Border()
+    frame.Height = 24
+    frame.Margin = Thickness(4, 0, 4, 0)
+    frame.BorderThickness = Thickness(1)
+    stroke = d[line + '_color'] if not part else None
+    frame.BorderBrush = B(_hex(stroke) if stroke else '#ABB6AE')
+    frame.Background = B('#FFFFFF')
+    layers = Grid()
+    frame.Child = layers
+    tip = []
+    for key in ([side + part] if part else [side + 'fg', side + 'bg']):
+        pat, color = d[key + '_pat'], d[key + '_color']
+        title = u'Передний план' if key.endswith('fg') else u'Фон'
+        name = _samples.rows[pat].Item1 if pat in _samples.rows else NOCH
+        tip.append(u'%s — %s%s%s' % (title, name, (u' ' + _hex(color)) if color else u'',
+                                      u'' if d[key + '_vis'] else u' (выкл.)'))
+    for key in keys:
+        pat = d[key + '_pat']
+        if pat not in _samples.masks:
+            continue
+        color = d[key + '_color'] or (0, 0, 0)
+        layer = Border()
+        layer.Background = B(_hex(color))
+        layer.OpacityMask = _samples.masks[pat].Value
+        if part and min(color) >= 220 and layer.OpacityMask != System.Windows.Media.Brushes.Black:
+            frame.Background = B('#69766F')
+            tip.append(u'Серая подложка для просмотра светлых линий')
+        layers.Children.Add(layer)
+    if not layers.Children.Count:
+        note = sample_caption(u'Выкл.' if off else u'—', 11)
+        note.Foreground = B(forms.MUTE)
+        note.HorizontalAlignment = HorizontalAlignment.Center
+        layers.Children.Add(note)
+    elif off:
+        layers.Opacity = 0.45
+        content = StackPanel()
+        content.Children.Add(frame)
+        label = sample_caption(u'Выкл.', 11)
+        label.HorizontalAlignment = HorizontalAlignment.Center
+        content.Children.Add(label)
+        content.ToolTip = u'\n'.join(tip)
+        return content
+    frame.ToolTip = u'\n'.join(tip)
+    return frame
+
+
+def sample_grid(first, d=None):
+    """Одинаковая сетка для шапки и строк, ширина зависит от окна."""
+    grid = Grid()
+    for weight in (36, 32, 32):
+        column = ColumnDefinition()
+        column.Width = GridLength(weight, GridUnitType.Star)
+        grid.ColumnDefinitions.Add(column)
+    grid.Children.Add(first)
+    for i, (side, title) in enumerate((('s', u'Проекция'), ('c', u'Сечение')), 1):
+        group = StackPanel()
+        group.Margin = Thickness(6, 0, 6, 0)
+        group.VerticalAlignment = VerticalAlignment.Center
+        if d is None:
+            heading = sample_caption(title, 13)
+            heading.TextAlignment = System.Windows.TextAlignment.Center
+            heading.FontWeight = FontWeights.SemiBold
+            heading.Foreground = B(forms.GREEN)
+            heading.Margin = Thickness(0, 0, 0, 3)
+            group.Children.Add(heading)
+        cells = Grid()
+        for j, (part, caption, weight) in enumerate((
+                ('fg', u'Передний план', 34), ('bg', u'Фон', 26), ('', u'Итог', 40))):
+            column = ColumnDefinition()
+            column.Width = GridLength(weight, GridUnitType.Star)
+            cells.ColumnDefinitions.Add(column)
+            if d is None:
+                cell = sample_caption(caption, 11)
+                cell.TextAlignment = System.Windows.TextAlignment.Center
+                if not part:
+                    cell.FontWeight = FontWeights.SemiBold
+            else:
+                cell = sample_patch(d, side, part)
+                cell.VerticalAlignment = VerticalAlignment.Top
+            Grid.SetColumn(cell, j)
+            cells.Children.Add(cell)
+        group.Children.Add(cells)
+        Grid.SetColumn(group, i)
+        grid.Children.Add(group)
+    return grid
+
+
+def sample_item(r):
+    item = ListBoxItem()
+    item.Tag = r
+    labels = StackPanel()
+    labels.VerticalAlignment = VerticalAlignment.Center
+    title = sample_caption(u'%s. %s' % (r['order'], r['name']), 13)
+    title.FontWeight = FontWeights.SemiBold
+    labels.Children.Add(title)
+    en, vi = state[_iv(r['fid'])]
+    info = []
+    if not en:
+        info.append(u'Фильтр выключен')
+    if not vi:
+        info.append(u'Элементы скрыты')
+    if r['cur']['halftone']:
+        info.append(u'Полутон')
+    if r['cur']['transp']:
+        info.append(u'Прозрачность %d %%' % r['cur']['transp'])
+    if r['fade_cur']:
+        info.append(u'Блёклость %d %%' % r['fade_cur'])
+    if r['cur'] == EMPTY:
+        info.append(u'Без переопределений графики')
+    if info:
+        labels.Children.Add(sample_caption(u'  ·  '.join(info), 11))
+    item.Content = sample_grid(labels, r['cur'])
+    return item
+
+
+def sample_dialog(target):
+    win = forms._Dialog(u'Графика по образцу', width=min(1100, SystemParameters.WorkArea.Width * 0.92))
+    win.SizeToContent = SizeToContent.Manual
+    win.Height = min(650, SystemParameters.WorkArea.Height * 0.88)
+    win.Owner = dlg
+    win.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner
+    win._s.Text = u'Куда копируем  ·  %s' % target['name']
+    win._s.Visibility = Visibility.Visible
+    win.add_text(u'Поиск по названию фильтра', size=12)
+    search = TextBox()
+    search.Margin = Thickness(0, 4, 0, 10)
+    win.body.Children.Add(search)
+    count = sample_caption(u'')
+    header = sample_grid(count)
+    header.Margin = Thickness(14, 0, 14 + SystemParameters.VerticalScrollBarWidth, 5)
+    win.body.Children.Add(header)
+    win.body.Margin = Thickness(18, 12, 18, 0)
+    DockPanel.SetDock(win.body, Dock.Top)
+
+    options = StackPanel()
+    options.Margin = Thickness(18, 8, 18, 10)
+    switches = CheckBox()
+    switches.Content = u'Также перенести «Вкл.» и «Видим.»'
+    options.Children.Add(switches)
+    hint = sample_caption(u'Правила и порядок сохранятся. Для записи нажмите «Применить» или «ОК» в основном окне.')
+    hint.Margin = Thickness(0, 4, 0, 0)
+    options.Children.Add(hint)
+    DockPanel.SetDock(options, Dock.Bottom)
+    win.Content.Children.Add(options)
+
+    listing = ListBox()
+    listing.Margin = Thickness(18, 0, 18, 0)
+    ScrollViewer.SetHorizontalScrollBarVisibility(listing, ScrollBarVisibility.Disabled)
+    ScrollViewer.SetVerticalScrollBarVisibility(listing, ScrollBarVisibility.Visible)
+    win.Content.Children.Add(listing)
+    items = [sample_item(r) for r in rows if r['kind'] == 'flt' and r is not target]
+    win.add_button(u'Отмена', None, cancel=True)
+    accept = Button()
+    accept.Content = u'Скопировать'
+    accept.IsDefault = True
+    accept.IsEnabled = False
+    accept.Margin = Thickness(8, 0, 0, 0)
+    win.footer.Children.Add(accept)
+
+    def choose(s, e):
+        if listing.SelectedItem is not None:
+            win.response = (listing.SelectedItem.Tag, bool(switches.IsChecked))
+            win.Close()
+
+    def selection(s, e):
+        accept.IsEnabled = listing.SelectedItem is not None
+
+    def search_changed(s, e):
+        listing.Items.Clear()
+        for item in items:
+            if matches_name(item.Tag['name'], search.Text):
+                listing.Items.Add(item)
+        n = listing.Items.Count
+        count.Text = u'Фильтры вида или шаблона  ·  %d' % n if n else u'Нет совпадений'
+        if n:
+            listing.ScrollIntoView(listing.Items[0])
+            if n == 1:
+                listing.SelectedIndex = 0
+
+    accept.Click += choose
+    listing.SelectionChanged += selection
+    for item in items:
+        item.MouseDoubleClick += choose
+    search.TextChanged += search_changed
+    search_changed(None, None)
+    win.Loaded += lambda s, e: search.Focus()
+    forms.adaptive(win, 'whofilter_sample', min_w=760, min_h=420)
+    return win
+
+
+def copy_sample(target, source, switches):
+    # Редактируем только черновик. Сами правила и данные связанного файла не меняем.
+    target['cur'] = dict(source['cur'])
+    if hasattr(target['f'], 'GetCategories'):
+        target['fade_cur'] = source['fade_cur']
+    if switches:
+        for cb, value in zip(target['switches'], state[_iv(source['fid'])]):
+            cb.IsChecked = value
+    fill_editor(target['ed'], target)
+    target['ed'].Visibility = Visibility.Visible
+    mark_dirty(target)
+
+
+def take_sample(target):
+    win = sample_dialog(target)
+    win.ShowDialog()
+    if win.response:
+        copy_sample(target, *win.response)
+
+
 def fill_editor(host, r):
     """Редактор графики фильтра (как строка в «Видимость/Графика»)."""
     host.Children.Clear()
@@ -674,9 +937,10 @@ def fill_editor(host, r):
 
 
 def mark_dirty(r):
-    dirty = r['cur'] != r['orig'] or r['fade_cur'] != r['fade_orig']
-    r['tb_edit'].Text = u'Графика ▴ (не применено)' if dirty else (
-        u'Графика ▴' if r['ed'].Visibility == Visibility.Visible else u'Графика ▾')
+    dirty = has_changes(r)
+    arrow = u'▴' if r['ed'].Visibility == Visibility.Visible else u'▾'
+    r['tb_edit'].Text = u'Графика ' + arrow + (u' (не применено)' if dirty else u'')
+    r['tb_g'].Visibility = Visibility.Collapsed if r['cur'] != r['orig'] else Visibility.Visible
 
 
 def g_text(r, ogs):
@@ -699,6 +963,17 @@ def paint_row(r):
     r['tb_g'].Text = u'Графика: ' + (u', '.join(txt) if txt else u'без переопределений')
     c = hf.swatch_color(ogs)
     r['sw'].Background = B(_hex(c)) if c else B('#FFFFFF')
+
+
+def update_title(r):
+    en, vi = state[_iv(r['fid'])]
+    hidden = not vi and (r['kind'] == 'cat' or (r['hits'] and en))
+    label = r['title']
+    label.Text = r['title_text']
+    if hidden:
+        label.Text += u' — СКРЫТА' if r['kind'] == 'cat' else u' — СКРЫВАЕТ'
+    label.Foreground = B(forms.RED if hidden else (
+        forms.GREEN if r['kind'] == 'flt' and r['hits'] else forms.INK))
 
 
 def make_row(r):
@@ -730,16 +1005,7 @@ def make_row(r):
     t1.Text = u'%s. %s%s' % (r['order'], r['name'], mark)
     t1.FontWeight = FontWeights.SemiBold
     t1.TextWrapping = TextWrapping.Wrap
-    if r['kind'] == 'cat' and not r['visible']:
-        t1.Foreground = B(forms.RED)
-        t1.Text += u' — СКРЫТА'
-    elif r['kind'] == 'cat':
-        pass
-    elif r['hits'] and not r['visible'] and r['enabled']:
-        t1.Foreground = B(forms.RED)
-        t1.Text += u' — СКРЫВАЕТ'
-    elif r['hits']:
-        t1.Foreground = B(forms.GREEN)
+    r['title'], r['title_text'] = t1, t1.Text
     txt.Children.Add(t1)
     for key, s_, sz in ((None, u'Категории: ' + u', '.join(r['cats'][:12]) + (u' …' if len(r['cats']) > 12 else u''), 11.5),
                         (None, u'Правила: ' + r['rules'], 11.5),
@@ -765,19 +1031,32 @@ def make_row(r):
     te.Margin = Thickness(0, 3, 0, 0)
     te.HorizontalAlignment = HorizontalAlignment.Left
     te.ToolTip = u'Линии, штриховки, прозрачность, полутон этого фильтра'
-    txt.Children.Add(te)
+    actions = WrapPanel()
+    te.VerticalAlignment = VerticalAlignment.Center
+    actions.Children.Add(te)
+    txt.Children.Add(actions)
     r['tb_edit'] = te
     if r['kind'] == 'flt':
+        if n_flt > 1:
+            sample = Button()
+            sample.Content = u'По образцу…'
+            sample.Margin = Thickness(12, 3, 0, 0)
+            sample.Padding = Thickness(10, 2, 10, 2)
+            sample.ToolTip = (u'Взять графику другого фильтра этого вида или шаблона, '
+                              u'даже если он не действует на выбранный элемент')
+            sample.Click += lambda s, e: take_sample(r)
+            actions.Children.Add(sample)
         tf = TextBlock()
         tf.Text = u'Изменить фильтр в Revit ▸'
         tf.Foreground = B(forms.MUTE)
         tf.FontSize = 11.5
         tf.Cursor = Cursors.Hand
-        tf.Margin = Thickness(0, 2, 0, 0)
+        tf.Margin = Thickness(12, 3, 0, 0)
+        tf.VerticalAlignment = VerticalAlignment.Center
         tf.HorizontalAlignment = HorizontalAlignment.Left
         tf.ToolTip = u'Открыть окно Revit «Фильтры» (категории, правила). После «ОК» или «Отмена» это окно откроется снова.'
         tf.MouseLeftButtonUp += lambda s, e, fid=r['fid']: go_filters(fid)
-        txt.Children.Add(tf)
+        actions.Children.Add(tf)
     ed = StackPanel()
     ed.Visibility = Visibility.Collapsed
     ed.Margin = Thickness(0, 6, 0, 2)
@@ -801,6 +1080,8 @@ def make_row(r):
     box.VerticalAlignment = VerticalAlignment.Top
     box.Margin = Thickness(10, 0, 0, 0)
     st = state.setdefault(_iv(r['fid']), [r['enabled'], r['visible']])
+    update_title(r)
+    r['switches'] = []
     for i, lbl in ((0, u'Вкл.'), (1, u'Видим.')):
         if r['kind'] == 'cat' and (i == 0 or not r.get('can_hide', True)):
             continue
@@ -811,9 +1092,12 @@ def make_row(r):
 
         def ch(s, e, i=i, st=st):
             st[i] = bool(s.IsChecked)
+            update_title(r)
+            mark_dirty(r)
         cb.Checked += ch
         cb.Unchecked += ch
         box.Children.Add(cb)
+        r['switches'].append(cb)
     Grid.SetColumn(box, 2)
     g.Children.Add(box)
     bd = Border()
@@ -828,20 +1112,28 @@ def make_row(r):
 
 def refresh(s=None, e=None):
     allv = bool(show_all.IsChecked)
+    query = find_filter.Text.strip()
+    show_all.IsEnabled = not query
     shown = 0
     for bd, r in row_borders:
-        vis = allv or r['hits'] or r['unknown']
+        vis = matches_name(r['name'], query) if query else (allv or r['hits'] or r['unknown'])
         bd.Visibility = Visibility.Visible if vis else Visibility.Collapsed
         shown += 1 if vis else 0
-    if not shown and not allv:
+    no_result.Visibility = Visibility.Collapsed if shown else Visibility.Visible
+    if s is find_filter:
+        sv.ScrollToTop()
+    if not shown and not query and not allv:
         show_all.IsChecked = True
 
 
 # ------------------------------------------------------------ 5. применить (окно остаётся открытым)
+def has_changes(r):
+    return (state[_iv(r['fid'])] != [r['enabled'], r['visible']] or r['cur'] != r['orig']
+            or r['fade_cur'] != r['fade_orig'])
+
+
 def pending():
-    return [r for r in rows
-            if state[_iv(r['fid'])] != [r['enabled'], r['visible']] or r['cur'] != r['orig']
-            or r['fade_cur'] != r['fade_orig']]
+    return [r for r in rows if has_changes(r)]
 
 
 FADE_LIMIT = 25
@@ -976,7 +1268,7 @@ def scroll_list(sender, e):
         e.Handled = True
 
 
-keep_all, offset = False, 0.0
+keep_all, offset, query_text = False, 0.0, u''
 while True:
     rows, tpl_note = read_rows()
     dlg = forms._Dialog(TITLE, width=min(1010, SystemParameters.WorkArea.Width * 0.92))
@@ -995,21 +1287,38 @@ while True:
         t.Margin = Thickness(0, 0, 0, 8)
         dlg.body.Children.Add(t)
     hint = TextBlock()
-    hint.Text = (u'Сверху вниз — по приоритету (при конфликте побеждает фильтр выше в списке «Видимость/Графика»). '
-                 u'«Вкл.» — фильтр работает; «Видим.» — элементы фильтра показаны; «Графика ▾» — линии, штриховки, '
-                 u'прозрачность, полутон, как в «Видимость/Графика». «Применить» — сразу на виде, окно остаётся открытым.')
+    hint.Text = (u'Приоритет у фильтров выше в списке. «Вкл.» включает фильтр, «Видим.» показывает его элементы. '
+                 u'«Применить» обновляет вид и оставляет окно открытым.')
+    if not n_hit:
+        hint.Text += (u' Если нет подходящего фильтра, выделите элемент и нажмите «Зафильтровать тип элемента». '
+                      u'В строке нового фильтра выберите «По образцу…», чтобы перенести графику.')
     hint.TextWrapping = TextWrapping.Wrap
     hint.Foreground = B(forms.MUTE)
     hint.FontSize = 11.5
     hint.Margin = Thickness(0, 0, 0, 8)
     dlg.body.Children.Add(hint)
+    tools = DockPanel()
+    tools.Margin = Thickness(0, 0, 0, 8)
     show_all = CheckBox()
-    show_all.Content = u'Показать и те фильтры, что не действуют на элемент'
-    show_all.Margin = Thickness(0, 0, 0, 8)
+    show_all.Content = u'Показать все фильтры'
+    show_all.VerticalAlignment = VerticalAlignment.Center
+    show_all.Margin = Thickness(18, 0, 0, 0)
     show_all.IsChecked = keep_all
-    dlg.body.Children.Add(show_all)
+    DockPanel.SetDock(show_all, Dock.Right)
+    tools.Children.Add(show_all)
+    caption = sample_caption(u'Поиск по всем фильтрам')
+    caption.Margin = Thickness(0, 0, 8, 0)
+    tools.Children.Add(caption)
+    find_filter = TextBox()
+    find_filter.Text = query_text
+    find_filter.ToolTip = u'Ищет по названию без учёта регистра, включая фильтры, которые не действуют на элемент'
+    tools.Children.Add(find_filter)
+    dlg.body.Children.Add(tools)
 
     panel = StackPanel()
+    no_result = sample_caption(u'Совпадений нет. Измените запрос или очистите поле поиска.')
+    no_result.Margin = Thickness(12)
+    panel.Children.Add(no_result)
     sv = ScrollViewer()
     sv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto
     sv.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
@@ -1038,6 +1347,7 @@ while True:
 
     show_all.Checked += refresh
     show_all.Unchecked += refresh
+    find_filter.TextChanged += refresh
     refresh()
 
 
@@ -1045,7 +1355,7 @@ while True:
     fb.Content = u'Фильтры…'
     fb.Margin = Thickness(0, 0, 8, 0)
     fb.MinWidth = 90
-    fb.ToolTip = u'Окно Revit «Фильтры»: категории и правила. После «ОК» или «Отмена» это окно откроется снова.'
+    fb.ToolTip = u'Открыть категории и правила фильтров в Revit'
     fb.Click += lambda s, e: go_filters(None)
     dlg.footer.Children.Add(fb)
     ub = Button()
@@ -1072,5 +1382,5 @@ while True:
     dlg.ShowDialog()
     if dlg.Tag is None:
         break
-    keep_all, offset = bool(show_all.IsChecked), sv.VerticalOffset
+    keep_all, offset, query_text = bool(show_all.IsChecked), sv.VerticalOffset, find_filter.Text
     edit_filter(dlg.Tag)

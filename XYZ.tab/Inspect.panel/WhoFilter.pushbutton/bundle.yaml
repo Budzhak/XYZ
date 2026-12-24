@@ -2,8 +2,8 @@ title:
   ru: "Идентификация\nфильтра"
   en_us: "Which\nFilter"
 tooltip:
-  ru: Какие фильтры активного вида действуют на выбранный элемент (в том числе элемент связи), их правила и графика. Фильтр можно сразу выключить, скрыть/показать его элементы и настроить графику (линии, штриховки, прозрачность, полутон) — «Применить» меняет вид, не закрывая окно. В списках штриховок рядом с названиями видны образцы. Колесо прокручивает список, Ctrl+колесо меняет масштаб. «Изменить фильтр в Revit» открывает выбранный фильтр.
-  en_us: Shows which view filters (including link filters) affect the selected element and their rules; filters can be switched off from the window. Fill pattern lists show a preview beside each name. Scroll with the wheel, zoom with Ctrl+wheel, or open the selected filter in Revit.
+  ru: Показывает фильтры вида для выбранного элемента, в том числе в связи. «По образцу…» копирует графику другого фильтра вида или шаблона. Ищите по названию без учёта регистра и сравнивайте штриховки проекции и сечения. «Применить» обновляет вид, оставляя окно открытым. Колесо прокручивает список, Ctrl+колесо меняет масштаб. «Изменить фильтр в Revit» открывает правила фильтра.
+  en_us: Shows the view filters affecting a selected element, including linked elements. Copy graphics from another filter on the view or template using case-insensitive search and projection and cut pattern previews. Apply updates the view without closing the window. Scroll with the wheel, zoom with Ctrl+wheel, or open the selected filter in Revit.
 author: db
-version: 3.6.0
+version: 3.7.0
 icon: icon.png
