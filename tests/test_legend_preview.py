@@ -14,7 +14,8 @@ def legend():
     keep = {'layout', 'apply_display_style', 'brace_segments', 'contiguous_groups', '_grp_key', 'plan_sections',
             '_sec_of', '_sections_in_order', 'frame_lines', 'row_key', 'merge_same', 'merge_identical',
             'nat_key', 'select_rows', 'move_groups', '_size_signature', 'legend_rows', 'note_text',
-            '_text_rank', 'default_text_type'}
+            '_text_rank', 'default_text_type', 'manual_group', 'shared_label', 'apply_order',
+            'sample_row', 'insulation_shape', 'draw_insulation'}
     module.body = [n for n in module.body if isinstance(n, ast.FunctionDef) and n.name in keep]
     ns = dict(FT=304.8, PROJ_PLAN=-8, PROJ_3D=-3, VIEW_NAME_MODE='column', VIEW_COL_W=50,
               HorizontalTextAlignment=SimpleNamespace(Center=1), math=math, re=re, unicode=str,
@@ -63,6 +64,38 @@ class LegendTests(unittest.TestCase):
                           name='Vent', note='%s pcs' % i) for i in (1, 2)]
         self.rows.append(dict(type_id=3, system_id=7, name='VRF', mark='X3',
                               rgb=(18, 30, 230), views=[-3]))
+
+    def test_merge_selected(self):
+        rows = [dict(type_id=i, cat_id=7, mark='КСД %d' % i, name='Щель %d мм' % i,
+                     ids={i, 1}, systems={'П.%d' % i}) for i in (40, 50, 100)]
+        g = self.lib.manual_group(rows)
+        opts = dict(manual_groups=[g], group_sizes=False)
+        merged, = self.lib.legend_rows(rows, opts)
+        self.assertEqual((merged['mark'], merged['name']), ('КСД...', 'Щель...'))
+        self.assertEqual(merged['count'], 4)
+        self.assertEqual(len(merged['systems']), 3)
+        self.assertEqual(self.lib.legend_rows(rows[1:], opts), rows[1:])
+        self.assertEqual(rows[0]['mark'], 'КСД 40')
+        for other in (dict(sheet_num='11'), dict(mark='А', name='Проём'), dict(insulation=True)):
+            with self.assertRaises(ValueError):
+                self.lib.manual_group([rows[0], dict(rows[1], **other)])
+
+    def test_select_sample(self):
+        row = dict(self.rows[2], round_id=3, rect_id=22)
+        key = self.lib.row_key(row)
+        for mode, tid in [('rect', 22), ('round', 3), ('square', 3)]:
+            out = self.lib.sample_row(row, dict(samples={key: mode}))
+            self.assertEqual(out['type_id'], tid)
+            self.assertEqual(out['rect'], mode == 'rect')
+            self.assertEqual(self.lib.row_key(out), key)
+        self.assertEqual(row['type_id'], 3)
+        iso = dict(type_id=40, insulation=True, layers=[(2, (0, 0, 0), 'A')])
+        self.assertFalse(self.lib.legend_rows([iso], dict(insulation='off')))
+        for style, n in [('square', 5), ('duct', 7)]:
+            paper = Mock()
+            self.lib.draw_insulation(None, None, dict(iso, sample=style), 0, 0, 1, paper, [])
+            border, edges, layers = paper.insulation.call_args.args
+            self.assertEqual((len(border), border[0], layers), (n, border[-1], iso['layers']))
 
     def draw(self, **kw):
         paper = Mock()

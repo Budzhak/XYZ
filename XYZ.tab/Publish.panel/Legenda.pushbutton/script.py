@@ -45,6 +45,7 @@ uidoc = revit.uidoc
 TITLE = u'Легенда обозначений'
 KEY = 'legend'
 SWATCHES = ('square', 'circle', 'model')
+INSULATION = ('square', 'duct', 'off')
 ROW_GROUPS = ('series', 'width', 'name', 'none')
 
 
@@ -196,6 +197,10 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
        <CheckBox x:Name="ckFrame" Content="Внешняя рамка" Margin="0,0,0,6"/>
        <CheckBox x:Name="ckHLines" Content="Горизонтальные линии" Margin="0,0,0,6"/>
        <CheckBox x:Name="ckVLines" Content="Вертикальные линии" Margin="0,0,0,6"/>
+       <DockPanel Margin="0,0,12,0">
+        <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" Text="Изоляция"/>
+        <ComboBox x:Name="cbInsulation" MinHeight="24" ToolTip="По материалу видимых сетей, включая скрытую на виде изоляцию"/>
+       </DockPanel>
       </StackPanel>
       <StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Foreground="#244936" Text="Графика" Margin="0,0,0,7"/>
        <CheckBox x:Name="ckHead" Content="Шапка таблицы" Margin="0,0,0,6"/>
@@ -271,6 +276,7 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
            <Button DockPanel.Dock="Right" x:Name="bDown" Content="↓" ToolTip="Ниже в разделе" Width="30" Padding="0" Margin="0,0,6,0"/>
            <Button DockPanel.Dock="Right" x:Name="bUp" Content="↑" ToolTip="Выше в разделе" Width="30" Padding="0" Margin="0,0,3,0"/>
            <Button DockPanel.Dock="Right" x:Name="bEdit" Content="Текст" Padding="8,1" Margin="0,0,6,0"/>
+           <Button DockPanel.Dock="Right" x:Name="bActions" Content="Строки ▾" Padding="8,1" Margin="0,0,6,0"/>
            <TextBlock x:Name="tRow" FontWeight="SemiBold" Foreground="#164A68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
           </DockPanel>
           <WrapPanel x:Name="checks" Margin="0,6,0,3"/>
@@ -497,6 +503,13 @@ def header_box(title):
         return title
 
 
+def project_key():
+    try:
+        return doc.ProjectInformation.UniqueId
+    except Exception:
+        return None
+
+
 def cfg_load():
     d = {}
     if S is not None:
@@ -504,10 +517,14 @@ def cfg_load():
             d = dict(S.get(KEY) or {})
         except Exception:
             d = {}
+    if not d.get('sample_project') or d.get('sample_project') != project_key():
+        d.pop('manual_groups', None)
+        d.pop('samples', None)
     return d
 
 
 def cfg_save(d):
+    d = dict(d, sample_project=project_key())
     if S is None:
         return
     try:
@@ -820,7 +837,7 @@ def row_state_key(r):
     """
     try:
         if len(r.get('_keys') or []) > 1:
-            prefix = u'sizes:' if r.get('members') else u'name:'
+            prefix = u'manual:' if r.get('manual') else (u'sizes:' if r.get('members') else u'name:')
             return prefix + u';'.join(sorted(r['_keys']))
         return L.row_key(r)
     except Exception:
@@ -864,8 +881,11 @@ class Win(forms.WPFWindow):
         forms.theme(self, TITLE, u'Что видно на листах → ведомость условных обозначений в легенде')
         forms.adaptive(self, KEY, min_w=1020, min_h=620)
         fit_screen(self)
+        self._closed = False
+        self._deferred = []
         self.init_scroll()
         self.cfg = cfg_load()
+        self.samples, self.manual_groups = {}, []
         self.colors = []
         self.rows = []          # как собрано (по типам)
         self.shown = []         # как в таблице (после объединения)
@@ -943,6 +963,8 @@ class Win(forms.WPFWindow):
         # --- настройки: общие плагина или сохранённые легенды ---
         for title in (u'Квадрат', u'Круг', u'Воздуховод / труба', u'Не показывать'):
             self.cbSwatch.Items.Add(title)
+        for title in (u'Квадрат', u'На воздуховоде', u'Не показывать'):
+            self.cbInsulation.Items.Add(title)
         self.apply_cfg(dict(self.cfg, scale=100, coll=None, text_type=self.new_text_type))
         self.init_current_sheet()
         if pre and self.cbMode.SelectedIndex == 2:
@@ -975,6 +997,7 @@ class Win(forms.WPFWindow):
         for ck in (self.ckSys, self.ckCnt):
             ck.Click += self.guard(lambda s, e: self.fill_table())
         self.cbSwatch.SelectionChanged += self.guard(self.on_row_options)
+        self.cbInsulation.SelectionChanged += self.guard(self.on_row_options)
         self.cbRows.SelectionChanged += self.guard(self.on_row_options)
         # галка «поля» меняет состав колонок таблицы
         self.ckFields.Click += self.guard(lambda s, e: self.build_columns())
@@ -1027,6 +1050,7 @@ class Win(forms.WPFWindow):
         self.bDeselect.Click += self.guard(lambda s, e: self.clear_selection())
         self.bExclude.Click += self.guard(self.exclude)
         self.bEdit.Click += self.guard(self.toggle_edit)
+        self.bActions.Click += self.guard(self.action_menu)
         self.bUp.Click += self.guard(lambda s, e: self.move_selected(-1))
         self.bDown.Click += self.guard(lambda s, e: self.move_selected(1))
         for name in VIEWCOLS:
@@ -1222,9 +1246,76 @@ class Win(forms.WPFWindow):
         keys = set(k for group, box in self.active_boxes for k in group)
         return [dr for dr in self.ordered_rows() if dr[u'Вкл'] and not keys.isdisjoint(self.keys_for(dr))]
 
+    def selected_items(self):
+        return [dict(self.shown[int(dr[u'_i'])], mark=unicode(dr[u'Марка']),
+                     name=unicode(dr[u'Наименование'])) for dr in self.selected_rows()]
+
+    def regroup(self, combine):
+        items = self.selected_items()
+        keys = [k for r in items for k in (r.get('_keys') or [L.row_key(r)])]
+        if not keys:
+            return
+        groups = [g for g in self.manual_groups if set(g['keys']).isdisjoint(keys)]
+        if combine:
+            try:
+                group = L.manual_group(items)
+            except ValueError as ex:
+                self.tRowHint.Text = unicode(ex)
+                return
+            groups.append(group)
+            flags = [any(dr[c] for dr in self.selected_rows()) for c in VIEWCOLS]
+            key = row_state_key(dict(manual=True, _keys=keys))
+            self.edits[key] = dict(on=True, flags=flags)
+        self.manual_groups = groups
+        self.saved_order = self.order_keys()
+        self.selection = set(keys)
+        self.selected_key = self.anchor = keys[0]
+        self.fill_table()
+
+    def set_sample(self, mode):
+        for r in self.selected_items():
+            if not (r.get('rgb') or r.get('insulation')):
+                continue
+            key = L.row_key(r)
+            if mode:
+                self.samples[key] = mode
+            else:
+                self.samples.pop(key, None)
+        self.fill_table()
+
+    def action_menu(self, sender, event):
+        items = self.selected_items()
+        menu = System.Windows.Controls.ContextMenu()
+        def action(label, command):
+            item = System.Windows.Controls.MenuItem()
+            item.Header = label
+            item.Click += self.guard(lambda s,e: command())
+            menu.Items.Add(item)
+        if items and (all(r.get('rgb') for r in items) or all(r.get('insulation') for r in items)):
+            modes = [('square', u'Квадрат')]
+            if items[0].get('insulation'):
+                modes.append(('duct', u'Штриховка на воздуховоде'))
+            else:
+                modes.append(('circle', u'Круг'))
+                if all(r.get('round_id') for r in items):
+                    modes.append(('round', u'Труба' if all(r.get('pipe') for r in items) else u'Круглое сечение'))
+                if all(r.get('rect_id') for r in items):
+                    modes.append(('rect', u'Прямоугольный воздуховод'))
+            for mode, label in modes + [(None, u'Как в настройках')]:
+                action(label, lambda value=mode: self.set_sample(value))
+        elif not any(r.get('rgb') or r.get('insulation') for r in items):
+            if len(items) > 1:
+                action(u'Объединить', lambda: self.regroup(True))
+            if any(r.get('manual') for r in items):
+                action(u'Разъединить', lambda: self.regroup(False))
+        if menu.Items.Count:
+            menu.PlacementTarget = sender
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+            menu.IsOpen = True
+        return menu
+
     def projectable(self, rows):
-        return [dr for dr in rows if self.cbSwatch.SelectedIndex == 2 or
-                not self.shown[int(dr[u'_i'])].get('rgb')]
+        return [dr for dr in rows if self.shown[int(dr[u'_i'])].get('sample', 'model') == 'model']
 
     def update_tools(self):
         rows = self.selected_rows()
@@ -1243,6 +1334,12 @@ class Win(forms.WPFWindow):
                 self.tRow.Text += u'  ·  Типов %d' % len(members)
                 self.tRow.ToolTip = u'\n'.join(members)
         self.bEdit.Visibility = Visibility.Visible if one else Visibility.Collapsed
+        items = self.selected_items()
+        samples = all(r.get('rgb') for r in items) or all(r.get('insulation') for r in items)
+        groupable = not any(r.get('rgb') or r.get('insulation') for r in items)
+        self.bActions.Visibility = (Visibility.Visible if samples or
+            (groupable and (not one or items[0].get('manual'))) else Visibility.Collapsed)
+        self.bActions.Content = u'Образец ▾' if samples else u'Строки ▾'
         key = self.keys_for(dr)[0] if one else None
         if key != self.edit_key or not one:
             self.editLine.Visibility = Visibility.Collapsed
@@ -1255,7 +1352,11 @@ class Win(forms.WPFWindow):
             cb.Content = cb.Tag + (u' (часть)' if mixed else u'')
             cb.IsChecked = bool(count) and not mixed
             cb.ToolTip = u'Включено у %d из %d. Изменить у всех выбранных элементов.' % (count, len(targets))
-        if not targets:
+        if all(r.get('insulation') for r in items):
+            names = sorted(set(layer[2] for r in items for layer in r.get('layers', [])))
+            self.tRowHint.Text = (u'Штриховка материала · ' + u', '.join(names) if names else
+                                  u'У материала нет чертёжной штриховки. Показан контур.')
+        elif not targets:
             self.tRowHint.Text = u'Для цветовых образцов проекции не нужны.'
         elif len(targets) < len(rows):
             self.tRowHint.Text = u'Проекции изменятся только у элементов без цветовых образцов.'
@@ -1499,7 +1600,7 @@ class Win(forms.WPFWindow):
         self.bApply.IsEnabled = False
 
     def queue_preview(self, sender=None, event=None):
-        if self._busy or self.updating_pages:
+        if self._closed or self._busy or self.updating_pages:
             return
         if sender == self.cbPage:
             self.clear_selection()
@@ -1797,6 +1898,10 @@ class Win(forms.WPFWindow):
         self.ckProjectionTitles.IsChecked = bool(c.get('projection_titles', False))
         self.ckShowAll.IsChecked = bool(c.get('show_all', False))
         kind = c.get('swatch')
+        insulation = c.get('insulation', 'square')
+        self.cbInsulation.SelectedIndex = INSULATION.index(insulation) if insulation in INSULATION else 0
+        self.manual_groups = list(c.get('manual_groups') or [])
+        self.samples = dict(c.get('samples') or {})
         self.cbSwatch.SelectedIndex = ((SWATCHES.index(kind) if kind in SWATCHES else 0)
                                        if c.get('colors', True) else len(SWATCHES))
         self.ckSys.IsChecked = bool(c.get('sys', True))
@@ -1898,6 +2003,7 @@ class Win(forms.WPFWindow):
         """
         self.reset_scan()
         self.row_ovr, self.edits = {}, {}
+        self.manual_groups, self.samples = [], {}
         i = self.cbLegend.SelectedIndex
         self.cbMode.IsEnabled = i <= 0
         self.bSave.Visibility = Visibility.Visible if i > 0 else Visibility.Collapsed
@@ -2154,6 +2260,8 @@ class Win(forms.WPFWindow):
                     show_title=bool(self.ckTitle.IsChecked),
                     title_raw=(self.tbTitle.Text or u'').strip(),
                     colors=self.cbSwatch.SelectedIndex < len(SWATCHES),
+                    insulation=INSULATION[max(0,self.cbInsulation.SelectedIndex)],
+                    manual_groups=self.manual_groups, samples=self.samples,
                     swatch=SWATCHES[self.cbSwatch.SelectedIndex] if 0 <= self.cbSwatch.SelectedIndex < len(SWATCHES) else 'square',
                     row_grouping=ROW_GROUPS[max(0, self.cbRows.SelectedIndex)],
                     group_sizes=self.cbRows.SelectedIndex in (0, 1), merge=self.cbRows.SelectedIndex == 2,
@@ -2200,7 +2308,15 @@ class Win(forms.WPFWindow):
             return 0
 
     def on_closing(self, s, e):
+        self._closed = True
+        self._busy = True
         self.timer.Stop()
+        for op in self._deferred:
+            try:
+                op.Abort()
+            except Exception:
+                pass
+        self._deferred = []
         self.timer.Tick -= self.redraw
         self.stage.SizeChanged -= self.resize_paper
         self.stage.SizeChanged -= self.on_stage_size
@@ -2593,10 +2709,12 @@ class Win(forms.WPFWindow):
             pass
 
     def defer(self, fn):
+        if self._closed:
+            return
         done = [False]
 
         def once():
-            if done[0]:
+            if self._closed or done[0]:
                 return
             done[0] = True
             try:
@@ -2606,7 +2724,9 @@ class Win(forms.WPFWindow):
 
         try:
             import System.Windows.Threading as W
-            self.Dispatcher.BeginInvoke(W.DispatcherPriority.Background, System.Action(once))
+            self._deferred = [op for op in self._deferred if op.Status == W.DispatcherOperationStatus.Pending]
+            op = self.Dispatcher.BeginInvoke(W.DispatcherPriority.Background, System.Action(once))
+            self._deferred.append(op)
         except Exception:
             once()
 
@@ -2691,6 +2811,7 @@ class Win(forms.WPFWindow):
             rows = L.legend_rows(self.rows, o, excluded)
             if o['colors']:
                 rows.extend(self.colors)
+            rows = [L.sample_row(r, o) for r in rows]
             rows = L.apply_order(rows, self.saved_order)      # порядок инженера — он и есть порядок легенды
             t = DataTable()
             for c in COLS:
@@ -2881,7 +3002,8 @@ class Win(forms.WPFWindow):
             out.append(dict(type_id=r['type_id'], sample_id=r.get('sample_id'), name=unicode(dr[u'Наименование']),
                             mark=unicode(dr[u'Марка']), note=unicode(dr[u'Примечание']),
                             family=r.get('family', u''), cat=r.get('cat', u''), type=r.get('type', u''),
-                            rgb=r.get('rgb'), system_id=r.get('system_id'),
+                            rgb=r.get('rgb'), system_id=r.get('system_id'), sample=r.get('sample', 'model'),
+                            rect=r.get('rect'), insulation=r.get('insulation'), layers=r.get('layers'),
                             cat_id=r.get('cat_id', 0), key=L.row_key(r),
                             _keys=r.get('_keys') or [L.row_key(r)],
                             count=r.get('count', 0), sheet_text=r.get('sheet_text', u''),
@@ -2970,8 +3092,8 @@ class Win(forms.WPFWindow):
             if len(data) > o['maxrows']:
                 data = data[:o['maxrows']]
                 self.status(u'Взято первые %d строк из отмеченных.' % len(data))
-        if any(not r.get('rgb') or o['swatch'] == 'model' for r in data) and L.find_seed(doc) is None:
-            if o['swatch'] == 'model' and any(r.get('rgb') for r in data):
+        if any(r.get('sample', 'model') == 'model' for r in data) and L.find_seed(doc) is None:
+            if any(r.get('rgb') and r.get('sample') == 'model' for r in data):
                 self.status(u'Добавьте один компонент в любую легенду Revit или выберите квадрат либо круг для цветов систем.', True)
                 return
             if not forms.alert(u'В проекте нет ни одного компонента легенды — Revit API не умеет создавать его с нуля, '
@@ -3119,6 +3241,8 @@ def options_from_cfg(c):
                 sheets=list(c.get('sheets') or []), order=list(c.get('order') or []),
                 views_off=list(c.get('views_off') or []),
                 colors=bool(c.get('colors', True)), swatch=c.get('swatch', 'square'),
+                samples=c.get('samples') or {}, insulation=c.get('insulation', 'square'),
+                manual_groups=c.get('manual_groups') or [],
                 row_grouping=row_grouping(c), group_sizes=row_grouping(c) in ('series', 'width'),
                 projection_titles=bool(c.get('projection_titles', False)),
                 gfx_sep=bool(c.get('gfx_sep', False)),
@@ -3152,7 +3276,7 @@ def all_sheets():
 
 def build_legend_now(data, o, name):
     """Собрать легенду в модели — как по кнопке «Создать легенду»."""
-    if any(not r.get('rgb') or o['swatch'] == 'model' for r in data) and L.find_seed(doc) is None:
+    if any(r.get('sample', 'model') == 'model' for r in data) and L.find_seed(doc) is None:
         forms.alert(u'В проекте нет ни одного компонента легенды — Revit API не умеет создавать его с нуля, '
                     u'только копировать.\n\nПоложи в любую легенду один компонент (Аннотации → Компонент → '
                     u'Компонент легенды) и запусти снова.', title=TITLE)
@@ -3233,6 +3357,9 @@ def run_shift():
     off = set(o.get('views_off') or [])
     data = []
     for r in rows:
+        if not r.get('main'):
+            continue
+        r = L.sample_row(r, o)
         vs = sorted([v for v in (r.get('views') or []) if v not in off], key=L.nat_key)
         if r.get('views') and not vs:
             continue              # вид выключен — строка в легенду не идёт
@@ -3247,7 +3374,8 @@ def run_shift():
                          cat_id=r.get('cat_id', 0), key=L.row_key(r),
                          sheet_text=r.get('sheet_text', u''),
                          view_text=(u', '.join(vs) if vs else r.get('view_text', u'')),
-                         rgb=r.get('rgb'), system_id=r.get('system_id'),
+                         rgb=r.get('rgb'), system_id=r.get('system_id'), sample=r.get('sample','model'),
+                         rect=r.get('rect'), insulation=r.get('insulation'), layers=r.get('layers'),
                          views=[L.PROJ_3D] if r.get('rgb') else list(o['views']), sheet=num))
     data = L.apply_order(data, o.get('order'))      # порядок инженера из настроек
     if o.get('maxrows'):

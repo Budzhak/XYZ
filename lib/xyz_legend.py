@@ -34,6 +34,7 @@ _SKIP = ('OST_RvtLinks', 'OST_Lines', 'OST_Cameras', 'OST_VolumeOfInterest', 'OS
          'OST_ProjectBasePoint', 'OST_SharedBasePoint', 'OST_Viewers', 'OST_Views', 'OST_Sheets')
 # отмечены по умолчанию (оборудование и арматура) — остальное инженер включает сам
 _MAIN = ('OST_MechanicalEquipment', 'OST_DuctTerminal', 'OST_DuctAccessory', 'OST_PipeAccessory',
+         'OST_FlexDuctCurves', 'OST_FlexPipeCurves',
          'OST_PlumbingFixtures', 'OST_Sprinklers', 'OST_PlumbingEquipment')
 _ORDER = ('OST_MechanicalEquipment', 'OST_PlumbingEquipment', 'OST_DuctTerminal', 'OST_DuctAccessory',
           'OST_DuctCurves', 'OST_FlexDuctCurves', 'OST_DuctFitting', 'OST_DuctInsulations', 'OST_DuctLinings',
@@ -209,13 +210,14 @@ class SystemRows(object):
                 self.sources[_bic('OST_' + name)] = pipe
         self.equipment = _bic('OST_MechanicalEquipment')
 
-    def sample(self, pipe):
-        if pipe not in self.samples:
+    def sample(self, pipe, shape='Round'):
+        key = (pipe, shape)
+        if key not in self.samples:
             bic = BuiltInCategory.OST_PipeCurves if pipe else BuiltInCategory.OST_DuctCurves
             types = FilteredElementCollector(self.doc).OfCategory(bic).WhereElementIsElementType()
-            self.samples[pipe] = next((idv(t.Id) for t in types if pipe or
-                                       unicode(getattr(t, 'Shape', '')) == 'Round'), None)
-        return self.samples[pipe]
+            self.samples[key] = next((idv(t.Id) for t in types if pipe or
+                                      unicode(getattr(t, 'Shape', '')) == shape), None)
+        return self.samples[key]
 
     def add(self, el, cid, num, view):
         if cid == self.equipment:
@@ -244,31 +246,86 @@ class SystemRows(object):
                     continue
                 is_pipe = idv(st.Category.Id) == int(BuiltInCategory.OST_PipingSystem)
                 tid = self.sample(is_pipe)
+                rect = None if is_pipe else self.sample(False, 'Rectangular')
                 code = getattr(st, 'Abbreviation', None) or u''
                 desc = (_pstr(st, u'Комментарии к типоразмеру') or _pstr(st, u'Описание')
                         or _pstr(st, u'Type Comments') or _pstr(st, u'Description') or _name(st))
-                self.found[key] = dict(type_id=tid or -1, system_id=idv(sid), rgb=(color.Red, color.Green, color.Blue),
+                self.found[key] = dict(type_id=tid or rect or -1, system_id=idv(sid), rgb=(color.Red, color.Green, color.Blue),
+                                       round_id=tid, rect_id=rect, pipe=is_pipe, shapes=set(),
                                        key=key, cat_id=idv(st.Category.Id), cat=u'Цвета систем',
                                        family=u'Труба' if is_pipe else u'Воздуховод', type=_name(st),
                                        name=desc, mark=code, main=True, ids=set(), systems=set(),
                                        sheets=set(), views=set(), count=0, sys_text=u'')
             r = self.found[key]
             if r:
+                if cid == _bic('OST_DuctCurves'):
+                    r['shapes'].add(idv(el.GetTypeId()))
+                elif cid == _bic('OST_FlexDuctCurves'):
+                    r['shapes'].add(None)
                 r['sheets'].add(num)
                 r['views'].add(view)
 
     def rows(self):
         rows = [r for r in self.found.values() if r]
         for r in rows:
+            ids = r.pop('shapes')
+            r['rect'] = bool(r['rect_id'] and (not r['round_id'] or (ids and None not in ids and
+                             all(unicode(getattr(self.doc.GetElement(ElementId(i)), 'Shape', '')) == 'Rectangular'
+                                 for i in ids))))
             r['sheet_text'] = u', '.join(sorted(r['sheets'], key=nat_key))
             r['view_text'] = u', '.join(sorted(r['views'], key=nat_key))
         return sorted(rows, key=lambda r: (r['family'], nat_key(r['mark']), nat_key(r['name'])))
+
+
+def insulation_sample(doc, el):
+    """Штриховка материала изоляции. В легенде допустимы только чертёжные образцы."""
+    for mid in el.GetMaterialIds(False):
+        mat = doc.GetElement(mid)
+        for side in ('Surface', 'Cut'):
+            layers = []
+            for layer in ('Foreground', 'Background'):
+                prefix = side + layer + 'Pattern'
+                pid = getattr(mat, prefix + 'Id', None)
+                pat = doc.GetElement(pid) if pid and idv(pid) > 0 else None
+                if pat is None or unicode(pat.GetFillPattern().Target) != 'Drafting':
+                    continue
+                color = getattr(mat, prefix + 'Color', None)
+                rgb = (color.Red, color.Green, color.Blue) if color and color.IsValid else (0, 0, 0)
+                layers.append((idv(pid), rgb, pat.Name))
+            if layers:
+                return layers
+    return []
+
+
+def add_insulations(doc, rows, hosts):
+    """Хозяин виден на листе, хотя категория изоляции может быть выключена."""
+    for cat in (BuiltInCategory.OST_DuctInsulations, BuiltInCategory.OST_PipeInsulations):
+        for e in FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType():
+            host = hosts.get(idv(e.HostElementId))
+            if host is None:
+                continue
+            key = (int(cat), idv(e.GetTypeId()))
+            if key not in rows:
+                t = doc.GetElement(e.GetTypeId())
+                rows[key] = dict(key=key, cat=e.Category.Name, cat_id=key[0], type_id=key[1],
+                                 type=_name(t), family=t.FamilyName, ids=set(), sheets=set(),
+                                 views=set(), systems=set(), names={}, tname=_name(t), mark=u'', main=True)
+            r = rows[key]
+            r['ids'].add(idv(e.Id))
+            for field in ('views', 'sheets', 'systems'):
+                r[field].update(host[field])
+            if 'insulation' not in r:
+                r.update(insulation=True, layers=insulation_sample(doc, e), main=True, sample_id=idv(e.Id))
+            r['rect'] = host['rect'] and r.get('rect', True)
 
 
 def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=None):
     """sheets — ViewSheet. Возвращает (rows, info): rows — список словарей (по типу), отсортирован;
     info — {'views': n, 'elements': n, 'hidden': n}. Модель не меняет."""
     rows, systems = {}, SystemRows(doc)
+    hosts = {}
+    host_ids = set(_bic('OST_' + n) for n in ('DuctCurves', 'PipeCurves', 'FlexDuctCurves',
+                   'FlexPipeCurves', 'DuctFitting', 'PipeFitting', 'DuctAccessory', 'PipeAccessory'))
     n_views = n_el = n_hid = 0
     for si, sh in enumerate(sheets):
         num = (sh.SheetNumber or u'').strip()
@@ -294,6 +351,8 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
                     n_hid += 1
                     continue
                 n_el += 1
+                if cid in (_bic('OST_DuctInsulations'), _bic('OST_PipeInsulations')):
+                    continue
                 systems.add(el, cid, num, v.Name)
                 key = (cid, idv(tid))
                 r = rows.get(key)
@@ -311,6 +370,12 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
                 r['ids'].add(idv(el.Id))
                 r['sheets'].add(num)
                 r['views'].add(v.Name)
+                if cid in host_ids:
+                    if 'rect' not in r:
+                        r['rect'] = unicode(getattr(doc.GetElement(tid), 'Shape', '')) == 'Rectangular'
+                    host = hosts.setdefault(idv(el.Id), dict(sheets=set(), views=set(), systems=set(), rect=r['rect']))
+                    host['sheets'].add(num)
+                    host['views'].add(v.Name)
                 if not r.get('mark'):
                     r['mark'] = _mark(el)
                 try:
@@ -320,6 +385,8 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
                         for x in s.split(u','):
                             if x.strip():
                                 r['systems'].add(x.strip())
+                                if cid in host_ids:
+                                    host['systems'].add(x.strip())
                 except Exception:
                     pass
                 if not r['tname'] and len(r['names']) < 40:
@@ -328,6 +395,8 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
                         r['names'][n] = 1
         if progress:
             progress(si + 1, len(sheets))
+    if hosts:
+        add_insulations(doc, rows, hosts)
     out = []
     for r in rows.values():
         fb = r['type'] if (not r['family'] or r['family'] == r['type']) else u'%s : %s' % (r['family'], r['type'])
@@ -348,7 +417,7 @@ def _size_signature(r, compact=True):
     family = (r.get('family') or u'').strip().lower()
     name = (r.get('name') or u'').strip()
     mark = (r.get('mark') or u'').strip()
-    if not family or not name or r.get('rgb') or not r.get('main'):
+    if not family or not name or r.get('rgb') or r.get('insulation') or not r.get('main'):
         return None
     # Общие решётки, работающие на приток и вытяжку, имеют разные RFA.
     family = re.sub(u'[_ -]+(?:sup|ret|воздухозабор|выброс|приточн(?:ая|ый)|вытяжн(?:ая|ой)|приток|вытяжка)$',
@@ -423,7 +492,72 @@ def _size_signature(r, compact=True):
     return (family, code.lower(), label.lower()), short, label
 
 
+def shared_label(values):
+    """Сохранить общий префикс, включая регистр первой строки."""
+    names = [(x or u'').strip() for x in values]
+    if not names or not all(names):
+        return u''
+    a, b = min(x.lower() for x in names), max(x.lower() for x in names)
+    if a == b:
+        return names[0]
+    i = 0
+    while i < len(a) and i < len(b) and a[i] == b[i]:
+        i += 1
+    prefix = names[0][:i].rstrip(u' .,;:…')
+    return prefix + u'...' if any(c.isalnum() for c in prefix) else u''
+
+
+def manual_group(items):
+    if len(items) < 2 or any(r.get('rgb') or r.get('insulation') for r in items):
+        raise ValueError(u'Выберите хотя бы две строки семейств без образцов.')
+    if len(set(r.get('sheet_num') for r in items)) != 1:
+        raise ValueError(u'Выберите строки одной легенды.')
+    mark = shared_label([r.get('mark') for r in items])
+    name = shared_label([r.get('name') for r in items])
+    if not (mark or name):
+        raise ValueError(u'У выбранных строк нет общего начала марки или описания.')
+    return dict(keys=[k for r in items for k in (r.get('_keys') or [row_key(r)])],
+                mark=mark, name=name or mark)
+
+
+def sample_row(r, opt):
+    """Сохранить ключ исходной строки при смене графики."""
+    if not (r.get('rgb') or r.get('insulation')):
+        return r
+    mode = opt.get('samples', {}).get(row_key(r))
+    if r.get('insulation'):
+        return dict(r, sample=mode or opt.get('insulation', 'square'))
+    mode = mode or opt.get('swatch', 'square')
+    if mode == 'model':
+        mode = 'rect' if r.get('rect') else 'round'
+    tid = r.get(mode + '_id') if mode in ('round','rect') else None
+    return dict(r, sample='model' if mode in ('round','rect') else mode,
+                rect=mode == 'rect', type_id=tid or r['type_id'])
+
+
 def legend_rows(rows, opt, excluded=None):
+    if opt.get('insulation') == 'off':
+        rows = [r for r in rows if not r.get('insulation')]
+    groups = opt.get('manual_groups') or []
+    if groups:
+        source = dict((row_key(r), r) for r in rows)
+        used, merged = set(), []
+        for g in groups:
+            keys = g['keys']
+            if not used.isdisjoint(keys) or not all(k in source for k in keys):
+                continue
+            members = [source[k] for k in keys]
+            used.update(keys)
+            m = dict(members[0], manual=True, main=True, mark=g['mark'], name=g['name'],
+                     _keys=keys, merged=len(keys), members=[r.get('mark') or r['type'] for r in members])
+            for field in ('ids', 'systems', 'views', 'sheets'):
+                m[field] = set().union(*(r.get(field) or [] for r in members))
+            m['count'] = len(m['ids'])
+            for field, text in (('systems','sys_text'), ('views','view_text'), ('sheets','sheet_text')):
+                m[text] = u', '.join(sorted(m[field], key=nat_key))
+            merged.append(m)
+        rest = legend_rows([r for r in rows if row_key(r) not in used], dict(opt, manual_groups=[]), excluded)
+        return apply_order(rest + merged, [row_key(r) for r in rows])
     if opt.get('group_sizes', not opt.get('merge')):
         return merge_same(rows, True, excluded, compact=opt.get('row_grouping') != 'width')
     return merge_same(rows) if opt.get('merge') else list(rows)
@@ -436,7 +570,7 @@ def merge_same(rows, group_sizes=False, excluded=None, compact=True):
         signature = _size_signature(r, compact) if group_sizes and not (excluded and row_key(r) in excluded) else None
         if signature:
             identity = signature[0]
-        elif group_sizes:
+        elif group_sizes or r.get('insulation'):
             identity = (row_key(r),)
         else:
             identity = (r['family'], (r.get('name') or u'').strip().lower())
@@ -1111,6 +1245,52 @@ def _rect_loop(xa, ya, xb, yb):
     return cl
 
 
+def insulation_shape(kind):
+    """Контур и видимые рёбра образца, в миллиметрах листа."""
+    if kind == 'duct':
+        return ([(-8, 2), (-4, 4), (8, -1), (8, -4), (4, -6), (-8, -1)],
+                [[(-8, 2), (4, -3), (8, -1)], [(4, -3), (4, -6)]])
+    return ([(-4, 4), (4, 4), (4, -4), (-4, -4)], [])
+
+
+def draw_insulation(doc, view, row, cx, cy, k, preview, errs):
+    hull, edges = insulation_shape(row['sample'])
+    def points(path):
+        return [(cx + x*k, cy + y*k) for x, y in path]
+    border = points(hull + [hull[0]])
+    layers = row.get('layers') or []
+    if preview is not None:
+        preview.insulation(border, [points(edge) for edge in edges], layers)
+        return
+    from Autodesk.Revit.DB import (FilledRegionType, FilledRegion, CurveLoop, Color, OverrideGraphicSettings)
+    from System import Byte
+    if layers:
+        loop = CurveLoop()
+        for a,b in zip(border,border[1:]):
+            loop.Append(Line.CreateBound(XYZ(a[0], a[1], 0), XYZ(b[0], b[1], 0)))
+        base = FilteredElementCollector(doc).OfClass(FilledRegionType).FirstElement()
+        if base:
+            region = FilledRegion.Create(doc, base.Id, view.Id, List[CurveLoop]([loop]))
+            ogs = OverrideGraphicSettings()
+            ogs.SetSurfaceBackgroundPatternVisible(False)
+            for layer, (pid, rgb, label) in zip(('Foreground','Background'), layers):
+                setter = 'SetSurface' + layer + 'Pattern'
+                getattr(ogs, setter + 'Id')(ElementId(pid))
+                getattr(ogs, setter + 'Color')(Color(*[Byte(c) for c in rgb]))
+                getattr(ogs, setter + 'Visible')(True)
+            ogs.SetProjectionLineColor(Color(Byte(0),Byte(0),Byte(0)))
+            view.SetElementOverrides(region.Id, ogs)
+        else:
+            raise ValueError(u'В проекте отсутствует тип области заливки.')
+    else:
+        errs.append(u'У изоляции «%s» нет чертёжной штриховки. Показан контур.' % row['name'])
+        edges += [hull + [hull[0]]]
+    for edge in edges:
+        pts = points(edge)
+        for a,b in zip(pts,pts[1:]):
+            _dline(doc, view, a[0], a[1], b[0], b[1], errs)
+
+
 def _swatch(doc, view, types, rgb, kind, x, y, radius):
     """Сплошная заливка. Единственный тип на легенду, цвет только у экземпляра."""
     from Autodesk.Revit.DB import (FilledRegionType, FilledRegion, FillPatternElement,
@@ -1440,12 +1620,12 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
 
     # ---- направления по строкам: план → средние → 3D (как в эталоне) --------
     swatch = opt.get('swatch', 'square')
-    if swatch == 'model' and any(r.get('rgb') and r['type_id'] < 0 for r in rows):
+    if any(r.get('rgb') and r.get('sample', swatch) == 'model' and r['type_id'] < 0 for r in rows):
         raise ValueError(u'Нет подходящего типа воздуховода или трубы. Выберите квадрат или круг.')
     region_types = []
 
     def row_dirs(r):
-        if r.get('rgb') and swatch != 'model':
+        if r.get('insulation') or (r.get('rgb') and r.get('sample', swatch) != 'model'):
             return []
         vs = r.get('views') or ([PROJ_3D] if r.get('rgb') else default_views)
         vs = [int(v) for v in vs]
@@ -1620,7 +1800,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
             if row[j] is not None:
                 w = max(w, size(row[j])[0])
         if j == ncols - 1 and any(not d for d in dirs):
-            w = max(w, 6 * k)
+            w = max(w, (16 if any(r.get('insulation') for r in rows) else 6) * k)
         cw = w + 2 * pad
         if w_graf > 0:
             cw = max(cw, w_graf * k)      # «Ширина графа»: колонка не уже заданного, компонент — по центру
@@ -1899,7 +2079,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
                 gfx_top_s = table_top if named else ys
             hr = 8.0 * k if i in g_of else 2 * pad
             if not dirs[i]:
-                hr = max(hr, 10 * k)
+                hr = max(hr, (14 if rows[i].get('insulation') else 10) * k)
             vh = 0.0
             if vheads[i] is not None:            # заголовок над графикой — своя полоса
                 vh = vheads[i].h() + pad
@@ -1922,10 +2102,13 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
             if not dirs[i]:
                 cx = x0 + x_gr - colw[-1] / 2
                 cy = ys - hr / 2
-                if preview is None:
-                    _swatch(doc, lg, region_types, rows[i]['rgb'], swatch, cx, cy, 3 * k)
+                kind = rows[i].get('sample', swatch)
+                if rows[i].get('insulation'):
+                    draw_insulation(doc, lg, rows[i], cx, cy, k, preview, errs)
+                elif preview is None:
+                    _swatch(doc, lg, region_types, rows[i]['rgb'], kind, cx, cy, 3 * k)
                 else:
-                    preview.swatch(rows[i]['rgb'], swatch, cx, cy, 3 * k)
+                    preview.swatch(rows[i]['rgb'], kind, cx, cy, 3 * k)
                 placed += 1
             if border:
                 for cv, slot in (slots_of(dirs[i]) or [(None, ncols - 1)]):
@@ -2047,7 +2230,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
         return preview.finish(x_right, -min(f[2] for f in frames))
 
     doc.Regenerate()
-    if swatch == 'model':
+    if any(r.get('rgb') and r.get('sample', swatch) == 'model' for r in rows):
         visible = set(idv(eid) for eid in FilteredElementCollector(doc, lg.Id).OfCategory(
             BuiltInCategory.OST_LegendComponents).ToElementIds()) if any(r.get('rgb') for r in rows) else set()
         for r, records in zip(rows, comp_map):

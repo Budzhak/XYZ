@@ -228,7 +228,16 @@ class Projections(object):
         return self.shapes[sid]
 
 
-def system_outline(cv, wire=False):
+def system_outline(cv, wire=False, rect=False, flex=False):
+    if rect:
+        if cv == -3:
+            path = ('M-1.591,-0.025 L-1.591,-0.975 -0.53,-1.325 1.591,-0.025 '
+                    '1.591,0.975 0.53,1.325 Z M-1.591,-0.975 L0.53,0.325 1.591,-0.025 M0.53,0.325 V1.325')
+            if wire:
+                path += ' M-1.591,-0.025 L-0.53,-0.375 1.591,0.975 M-0.53,-0.375 V-1.325'
+            return 3.182, 2.65, Geometry.Parse(path)
+        w, h = ((1.5, 1.) if cv in (-9,-10) else (3., 1.5 if cv == -8 else 1.))
+        return w,h,Geometry.Parse('M%f,%f h%f v%f h%f Z' % (-w/2,-h/2,w,h,-w))
     # Ось компонента Revit (3 фута) проецируется под 30°. Сначала строим
     # цилиндр вдоль X, чтобы обе образующие касались эллипсов точно в полюсах.
     if cv == -3:
@@ -237,6 +246,8 @@ def system_outline(cv, wire=False):
                 'H-1.22474487 A0.43301270,0.75 0 0,0 -1.22474487,0.75 H1.22474487')
         if wire:
             path += ' M-1.22474487,-0.75 A0.43301270,0.75 0 0,1 -1.22474487,0.75'
+        if flex:
+            path += ''.join(' M%f,-0.75 a0.433,0.75 0 0,0 0,1.5' % (i * 0.245) for i in range(-4,5))
         shape = Geometry.Parse(path).Clone()
         shape.Transform = MatrixTransform(Matrix(0.866025404, 0.5, -0.5, 0.866025404, 0, 0))
         shape.Freeze()
@@ -247,6 +258,8 @@ def system_outline(cv, wire=False):
     else:
         path = 'M-1.5,-0.75 H1.5 V0.75 H-1.5 Z'
         w, h = 3.0, 1.5
+        if flex:
+            path += ''.join(' M%f,-0.75 v1.5' % (i * 0.25) for i in range(-5,6))
     return w, h, Geometry.Parse(path)
 
 
@@ -314,9 +327,37 @@ class Sheet(object):
         g = Geometry.Parse('M%f,%f A%f,%f 0 0,%d %f,%f' % (a.X, a.Y, r, r, sweep, c.X, c.Y))
         self.dc.DrawGeometry(None, self.ink, g)
 
+    def insulation(self, border, edges, layers):
+        from xyz_fill_preview import _lines
+        pts = [self.point(x,y) for x,y in border]
+        geom = Geometry.Parse('M' + ' L'.join('%f,%f' % (p.X,p.Y) for p in pts) + ' Z')
+        b = geom.Bounds
+        self.dc.PushClip(geom)
+        try:
+            for pid,rgb,label in reversed(layers):
+                fp = self.cache.doc.GetElement(DB.ElementId(pid)).GetFillPattern()
+                brush = SolidColorBrush(Color.FromRgb(*rgb))
+                if fp.IsSolidFill:
+                    self.dc.DrawRectangle(brush, None, b)
+                    continue
+                grids = [(g.Angle, g.Offset, g.Shift, g.Origin.U, g.Origin.V, list(g.GetSegments()))
+                         for g in fp.GetFillGrids()]
+                pen = Pen(brush, 0.85)
+                for x,y,u,v in _lines(grids, False, b.Width, b.Height):
+                    self.dc.DrawLine(pen,Point(b.X+x,b.Y+y), Point(b.X+u,b.Y+v))
+        finally:
+            self.dc.Pop()
+        self.dc.DrawGeometry(None,self.ink,geom)
+        for path in edges:
+            for a,b in zip(path,path[1:]):
+                self.line(a[0],a[1],b[0],b[1])
+
     def component(self, row, cv):
         if row.get('rgb'):
-            return system_outline(cv, self.style == 'Wireframe') + (SolidColorBrush(Color.FromRgb(*row['rgb'])),)
+            return system_outline(cv, self.style == 'Wireframe', row.get('rect')) + (SolidColorBrush(Color.FromRgb(*row['rgb'])),)
+        if row.get('cat_id') in (int(DB.BuiltInCategory.OST_FlexDuctCurves), int(DB.BuiltInCategory.OST_FlexPipeCurves)):
+            self.partial += 1
+            return system_outline(cv, self.style == 'Wireframe', row.get('rect'), True)
         shape, partial, fallback = self.cache.get(row, self.detail, cv, self.style)
         if shape is None:
             self.missing += 1

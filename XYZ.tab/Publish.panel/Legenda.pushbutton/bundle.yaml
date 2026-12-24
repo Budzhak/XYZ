@@ -4,10 +4,12 @@ title:
 tooltip:
   ru: |-
     По умолчанию объединяет типоразмеры одной серии в одну строку с общей маркой. В предпросмотре можно изменить группировку, подписи и образцы цветов систем.
+    Выделите строки с Shift и выберите «Строки → Объединить». Меню «Образец» меняет сечение воздуховода или вид изоляции.
     Кнопка «Текущий лист» выбирает один лист и открывает его коллекцию. Shift+щелчок по команде запускает сборку по сохранённым настройкам.
   en_us: |-
     Groups sizes into one row per series by default. Change grouping, labels and system color samples in the preview.
+    Shift-select rows to merge them. Use Sample to change the duct profile or insulation hatch display.
     Current sheet selects one sheet and opens its collection. Shift-click the command to build using saved settings.
 author: db
-version: 0.2.0
+version: 0.3.0
 icon: icon.png
