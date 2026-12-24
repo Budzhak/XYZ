@@ -12,13 +12,48 @@ def legend():
     path = Path(__file__).resolve().parents[1] / 'lib/xyz_legend.py'
     module = ast.parse(path.read_text(encoding='utf-8-sig'))
     keep = {'layout', 'apply_display_style', 'brace_segments', 'contiguous_groups', '_grp_key', 'plan_sections',
-            '_sec_of', '_sections_in_order', 'frame_lines', 'row_key', 'merge_same', 'merge_identical', 'nat_key', 'select_rows', 'move_groups'}
+            '_sec_of', '_sections_in_order', 'frame_lines', 'row_key', 'merge_same', 'merge_identical',
+            'nat_key', 'select_rows', 'move_groups', '_size_signature', 'legend_rows', 'note_text',
+            '_text_rank', 'default_text_type'}
     module.body = [n for n in module.body if isinstance(n, ast.FunctionDef) and n.name in keep]
     ns = dict(FT=304.8, PROJ_PLAN=-8, PROJ_3D=-3, VIEW_NAME_MODE='column', VIEW_COL_W=50,
               HorizontalTextAlignment=SimpleNamespace(Center=1), math=math, re=re, unicode=str,
               DisplayStyle=SimpleNamespace(HLR=2, Wireframe=1))
     exec(compile(module, str(path), 'exec'), ns)
     return SimpleNamespace(**ns)
+
+
+class SheetSelectionTests(unittest.TestCase):
+    def test_series_default_replaces_legacy_flags_and_keeps_new_choice(self):
+        path = Path(__file__).resolve().parents[1] / 'XYZ.tab/Publish.panel/Legenda.pushbutton/script.py'
+        module = ast.parse(path.read_text(encoding='utf-8-sig'))
+        module.body = [n for n in module.body if
+                       (isinstance(n, ast.FunctionDef) and n.name == 'row_grouping') or
+                       (isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'ROW_GROUPS')]
+        ns = {}
+        exec(compile(module, str(path), 'exec'), ns)
+        choose = ns['row_grouping']
+        self.assertEqual(choose({}), 'series')
+        self.assertEqual(choose(dict(merge=True, group_sizes=False)), 'series')
+        for value in ('series', 'width', 'name', 'none'):
+            self.assertEqual(choose(dict(row_grouping=value)), value)
+
+    def test_exact_sheet_and_legacy_collection(self):
+        path = Path(__file__).resolve().parents[1] / 'XYZ.tab/Publish.panel/Legenda.pushbutton/script.py'
+        module = ast.parse(path.read_text(encoding='utf-8-sig'))
+        keep = {'sheet_key', 'sheet_matches', 'sheets_by_keys'}
+        module.body = [n for n in module.body if isinstance(n, ast.FunctionDef) and n.name in keep]
+        a, b = [SimpleNamespace(UniqueId=k, SheetNumber='10', Name='План') for k in ('a', 'b')]
+        ns = dict(sheet_items=lambda: [(a, 'A', ''), (b, 'B', '')])
+        exec(compile(module, str(path), 'exec'), ns)
+        find = ns['sheets_by_keys']
+        self.assertEqual(find(['10|План'], 'B'), [b])
+        self.assertEqual(find(['10|План']), [a, b])
+        key = ns['sheet_key'](a)
+        self.assertEqual(find([key]), [a])
+        a.SheetNumber = '12'
+        self.assertEqual(find([key]), [a])
+        self.assertEqual(find(['uid:missing']), [])
 
 
 class LegendTests(unittest.TestCase):
@@ -31,6 +66,7 @@ class LegendTests(unittest.TestCase):
 
     def draw(self, **kw):
         paper = Mock()
+        paper.frame_inset_mm = 0.0
         paper.component.return_value = (1, 1, None)
         paper.measure.return_value = (0, -0.5, 1, 0)
         options = dict(views=[-8, -7, -10, -3], brackets=True, section_mode='keywords',
@@ -39,6 +75,18 @@ class LegendTests(unittest.TestCase):
         self.lib.layout(self.rows, options, 50, preview=paper)
         texts = [(note.text, x, y) for (note, x, y), _ in paper.text.call_args_list]
         return paper, texts
+
+    def test_default_text_prefers_plain_adsk_and_avoids_frames(self):
+        normal = dict(name='ADSK_Основной текст_2.5', color=(0, 0, 0), size=2.5,
+                      italic=False, box=False, bg=True, leader=True, font='GOST Common')
+        alt = dict(normal, name='Обычный', leader=False, bg=False)
+        red = dict(alt, name='Красный', color=(255, 0, 0))
+        frame = dict(normal, box=True)
+        choose = self.lib.default_text_type
+        self.assertEqual(choose(None, [red, alt, normal]), normal['name'])
+        self.assertEqual(choose(None, [frame, red, alt]), alt['name'])
+        self.assertEqual(choose(None, [frame, red]), red['name'])
+        self.assertEqual(choose(None, []), '')
 
     def test_legend_style_and_locked_view(self):
         errors = []
@@ -142,9 +190,76 @@ class LegendTests(unittest.TestCase):
         self.assertEqual(len(merged['_keys']), 2)
         self.assertNotIn('_keys', a)
 
+    def test_group_sizes_keeps_unique_instances_views_and_selection(self):
+        a = dict(cat_id=4, type_id=15, family='Решетка АДН Вытяжная', main=True,
+                 name='Решетка', mark='АДН 100х200', ids={42, 43}, views={'План'},
+                 systems={'В'}, sheets={'1'})
+        b = dict(a, type_id=16, family='Решетка АДН Приточная', mark='АДН 300×100',
+                 ids={43, 44}, views={'Разрез'}, systems={'П'}, sheets={'2'})
+        rows = [a, b, dict(a, type_id=17, mark='РН 100X200'), dict(a, sheet_num='A102')]
+        grouped = self.lib.legend_rows(rows, dict(group_sizes=True, merge=True))
+        self.assertEqual(len(grouped), 3)
+        first = grouped[0]
+        self.assertEqual(first['mark'], 'АДН')
+        self.assertEqual(first['views'], {'План', 'Разрез'})
+        self.assertEqual(first['sheets'], {'1', '2'})
+        self.assertEqual(first['_keys'], [self.lib.row_key(r) for r in (a, b)])
+        self.assertEqual(self.lib.note_text(first, True, True), 'В, П; 3 шт.')
+        self.assertEqual(first['members'], ['АДН 100х200', 'АДН 300×100'])
+        self.assertEqual(grouped[1]['mark'], 'РН 100X200')
+        self.assertEqual(self.lib.legend_rows(rows, {}), grouped)
+        self.assertEqual(self.lib.legend_rows(rows, dict(group_sizes=False)), rows)
+        separate = self.lib.legend_rows(rows, dict(group_sizes=True), {self.lib.row_key(b)})
+        self.assertEqual(len(separate), 4)
+        self.assertEqual(separate[0]['count'], 2)
+        self.assertEqual(a['ids'], {42, 43})
+
+    def test_slot_width_and_execution_are_not_overall_dimensions(self):
+        a = dict(cat_id=2, type_id=1, family='BLANCPRO.S_RET', main=True, mark='BLANCPRO.S-20-B-2000-2',
+                 name='Диффузор щелевой, ширина щели 20', ids={1}, systems=set(), sheets=set())
+        b = dict(a, type_id=2, mark='BLANCPRO.S-20-W-670-2', family='BLANCPRO.S_SUP',
+                 name=a['name'] + ' мм, цвет по RAL 9003 (белый), длина 670 мм')
+        c = dict(b, type_id=5, ids={2}, mark='BLANCPRO.S-20-W-1000-2',
+                 name=a['name'] + ' мм, цвет по RAL 9003 (белый), длина 1000 мм, '
+                 'самостоятельный диффузор: элемент + 2 торцевые пластины с двух сторон (+3 мм)')
+        rows = [a, b, c, dict(a, type_id=3, mark='BLANCPRO.S-30-B-2000-2'),
+                dict(a, type_id=4, mark='BLANCPRO.S-20-B-2000-G'),
+                dict(a, type_id=6, name=a['name'] + ', угловое исполнение')]
+        grouped = self.lib.legend_rows(rows, {'row_grouping': 'width'})
+        self.assertEqual(len(grouped), 4)
+        self.assertEqual(grouped[0]['merged'], 3)
+        self.assertEqual(grouped[0]['count'], 2)
+        self.assertEqual(grouped[0]['mark'], 'BLANCPRO.S-20-…')
+        self.assertEqual(grouped[0]['name'], a['name'] + ' мм')
+        rows.append(dict(a, type_id=7, mark='BLANCPRO.S-2x40-W-640-2', family='2xBLANCPRO.S_SUP',
+                         name='Диффузор щелевой горизонтальный поток ширина щели 2x40 мм',
+                         ids={3}, systems={'П.2'}))
+        series, corner = self.lib.legend_rows(rows, {})
+        self.assertEqual((series['mark'], series['name']), ('BLANCPRO.S…', 'Диффузор щелевой'))
+        self.assertEqual((series['merged'], series['count'], series['sys_text']), (6, 3, 'П.2'))
+        self.assertEqual(corner['type_id'], 6)
+
+    def test_grille_on_two_systems_gets_one_short_mark(self):
+        a = dict(cat_id=4, type_id=21, main=True, mark='РН 700x300', sheet_num='ТЕСТ',
+                 name='Решетка наружная', family='Решетка_Воздухозабор', systems={'КМО'},
+                 ids={1}, sheets={'ТЕСТ'})
+        b = dict(a, type_id=22, ids={2}, systems={'МО'}, family='Решетка_Выброс')
+        row, = self.lib.legend_rows([a, b], {})
+        self.assertEqual((row['mark'], row['count'], row['sys_text']), ('РН', 2, 'КМО, МО'))
+
+    def test_fan_series_get_separate_representative_components(self):
+        a = dict(cat_id=2, type_id=1, family='Fan', main=True, mark='VCP-125', name='Вентилятор',
+                 ids={1}, systems=set(), sheets=set(), sample_id=24)
+        b = dict(a, type_id=2, sample_id=25, mark='VCP-315')
+        rows = [a, b, dict(a, type_id=3, mark='VCR-125')]
+        first, other = self.lib.legend_rows(rows, dict(group_sizes=True))
+        self.assertEqual((first['mark'], first['type_id'], first['sample_id']), ('VCP-…', 2, 25))
+        self.assertEqual(other['mark'], 'VCR-125')
+
     def test_distinct_sheets_and_systems(self):
         a = dict(cat_id=4, type_id=15, family='Duct', name='Supply', ids={42},
                  systems=set(), sheets=set(), sheet_num='A101', main=True, system_id=10)
         rows = [a, dict(a, sheet_num='A102'), dict(a, system_id=11)]
         self.assertEqual(len(self.lib.merge_same(rows)), 3)
+        self.assertEqual(len(self.lib.legend_rows(rows, dict(group_sizes=True))), 3)
         self.assertEqual(len(set(map(self.lib.row_key, rows))), 3)

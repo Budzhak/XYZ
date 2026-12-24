@@ -3,11 +3,11 @@ title:
   en_us: "Symbol\nLegend"
 tooltip:
   ru: |-
-    Сканирует выбранные листы и показывает легенду до создания в проекте. Настройте проекции, разделы, подписи, скобки и цвета систем. Строки можно редактировать и менять местами.
-    Нажмите «Создать легенду», чтобы применить результат. Shift+щелчок запускает сборку по сохранённым настройкам.
+    По умолчанию объединяет типоразмеры одной серии в одну строку с общей маркой. В предпросмотре можно изменить группировку, подписи и образцы цветов систем.
+    Кнопка «Текущий лист» выбирает один лист и открывает его коллекцию. Shift+щелчок по команде запускает сборку по сохранённым настройкам.
   en_us: |-
-    Scan selected sheets and preview the legend before creating it. Adjust projections, sections, labels, braces and system colors. Edit and reorder rows.
-    Click Create legend to apply. Shift-click builds using saved settings.
+    Groups sizes into one row per series by default. Change grouping, labels and system color samples in the preview.
+    Current sheet selects one sheet and opens its collection. Shift-click the command to build using saved settings.
 author: db
-version: 0.1.0
+version: 0.2.0
 icon: icon.png

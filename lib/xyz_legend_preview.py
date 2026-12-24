@@ -5,7 +5,7 @@ from __future__ import division
 from System.Globalization import CultureInfo
 from System.Windows.Media import SolidColorBrush, Color
 from System.Windows import (Point, Rect, FlowDirection, FontWeights, FontStyles,
-                            FontStretches, TextAlignment)
+                            FontStretches, TextAlignment, TextDecorations)
 from System.Windows.Media import (DrawingGroup, DrawingImage, Geometry, Brushes,
                                   Pen, FontFamily, Typeface, FormattedText, Matrix,
                                   MatrixTransform)
@@ -14,6 +14,8 @@ from pyrevit import DB
 
 def _edges(objects, local, model):
     for obj in objects:
+        if obj.Visibility != DB.Visibility.Visible:
+            continue
         if isinstance(obj, DB.GeometryInstance):
             nested = obj.GetSymbolGeometry() if local else obj.GetInstanceGeometry()
             for edge in _edges(nested, False, model):
@@ -25,7 +27,7 @@ def _edges(objects, local, model):
                         model.partial = True
                         break
                     try:
-                        model.mesh(face.Triangulate())
+                        model.mesh(face.Triangulate(), not isinstance(face, DB.PlanarFace))
                     except Exception:
                         model.partial = True
             for edge in obj.Edges:
@@ -124,14 +126,15 @@ class _Model(object):
                 self.partial = True
                 break
 
-    def mesh(self, mesh):
+    def mesh(self, mesh, curved=False):
+        add = self.solver.CurvedFace if curved else self.solver.Face
         for i in range(mesh.NumTriangles):
             if self.faces >= 16000:
                 self.partial = True
                 break
             tri = mesh.get_Triangle(i)
             a, b, c = [tri.get_Vertex(j) for j in (0, 1, 2)]
-            self.solver.Face(a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z)
+            add(a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z)
             self.faces += 1
 
     def shape(self, cv, hidden):
@@ -180,9 +183,6 @@ class Projections(object):
         shape, partial, fallback = model.shape(-8, hidden)
         if fallback:
             return None
-        box = component.get_BoundingBox(opts.View)
-        if box and shape:
-            shape = box.Max.X - box.Min.X, box.Max.Y - box.Min.Y, shape[2]
         return shape
 
     def get(self, row, detail, cv, style):
@@ -229,14 +229,18 @@ class Projections(object):
 
 
 def system_outline(cv, wire=False):
-    # Revit round duct / pipe symbol, radius 0.75 ft, axis 3 ft.
+    # Ось компонента Revit (3 фута) проецируется под 30°. Сначала строим
+    # цилиндр вдоль X, чтобы обе образующие касались эллипсов точно в полюсах.
     if cv == -3:
-        path = ('M1.06066,0.61237 m-0.375,-0.64952 '
-                'a0.75,0.43301 60 1,0 0.75,1.29904 a0.75,0.43301 60 1,0 -0.75,-1.29904 '
-                'L-1.43566,-1.26189 a0.75,0.43301 60 0,0 0.75,1.29904 L1.43566,1.26189')
+        path = ('M1.22474487,-0.75 A0.43301270,0.75 0 0,1 1.22474487,0.75 '
+                'A0.43301270,0.75 0 0,1 1.22474487,-0.75 '
+                'H-1.22474487 A0.43301270,0.75 0 0,0 -1.22474487,0.75 H1.22474487')
         if wire:
-            path += ' M-1.43566,-1.26189 a0.75,0.43301 60 0,1 0.75,1.29904'
-        w, h = 3.182, 2.594
+            path += ' M-1.22474487,-0.75 A0.43301270,0.75 0 0,1 -1.22474487,0.75'
+        shape = Geometry.Parse(path).Clone()
+        shape.Transform = MatrixTransform(Matrix(0.866025404, 0.5, -0.5, 0.866025404, 0, 0))
+        shape.Freeze()
+        return 3.18198052, 2.59390031, shape
     elif cv in (-9, -10):
         path = 'M0.75,0 A0.75,0.75 0 1,1 -0.75,0 A0.75,0.75 0 1,1 0.75,0'
         w = h = 1.5
@@ -256,8 +260,22 @@ class Sheet(object):
         self.f = 5.0 * 304.8 / options['scale']
         self.face = Typeface(FontFamily(style.get('font') or 'Arial'),
                              FontStyles.Italic if style.get('italic') else FontStyles.Normal,
-                             FontWeights.Normal, FontStretches.Normal)
-        self.em = 5.0 * (style.get('size') or 2.5) * 1.32
+                             FontWeights.Bold if style.get('bold') else FontWeights.Normal,
+                             FontStretches.Normal)
+        # Revit specifies the height of capitals on paper. WPF expects an em size.
+        self.em = 5.0 * (style.get('size') or 2.5) / (self.face.CapsHeight or 0.75)
+        self.stretch = style.get('width_scale') or 1.0
+        # GOST Common: measured against single and multi-line Revit TextNotes.
+        self.line_height = None
+        if (style.get('font') or '').strip().lower() == 'gost common':
+            self.stretch *= 1.01
+            self.line_height = 5.0 * (style.get('size') or 2.5) * 1.6933
+        self.underline = style.get('underline')
+        self.color = SolidColorBrush(Color.FromRgb(*style.get('color', (0, 0, 0))))
+        self.frame = Pen(self.color, 0.9) if style.get('box') else None
+        self.margin = 5.0 * (style.get('border_mm') or 0.0) if self.frame else 0.0
+        self.frame_inset_mm = self.margin / 5.0 + 0.25 if self.frame else 0.0
+        self.background = Brushes.White if style.get('bg') else None
         self.ink = Pen(Brushes.Black, 1.0)
         self.group = DrawingGroup()
         self.dc = self.group.Open()
@@ -326,18 +344,28 @@ class Sheet(object):
                              self.face, em, brush, 1.0)
 
     def measure(self, note):
-        label = self.label(note.text, self.em, Brushes.Black)
-        label.MaxTextWidth = max(1.0, note.w_model * self.f)
+        label = self.label(note.text, self.em, self.color)
+        label.MaxTextWidth = max(1.0, note.w_model * self.f / self.stretch)
+        if self.line_height:
+            label.LineHeight = self.line_height
+        if self.underline:
+            label.SetTextDecorations(TextDecorations.Underline)
         note.label = label
         if note.align is not None:
             label.TextAlignment = TextAlignment.Center
-            w = note.w_model
-        else:
-            w = label.Width / self.f
-        return 0.0, -label.Height / self.f, w, 0.0
+        margin = self.margin / self.f
+        return -margin, -label.Height / self.f - margin, note.w_model + margin, margin
 
     def text(self, note, x, y):
-        self.dc.DrawText(note.label, self.point(x, y))
+        p = self.point(x, y)
+        if self.frame or self.background:
+            gap = self.margin
+            self.dc.DrawRectangle(self.background, self.frame,
+                                  Rect(p.X - gap, p.Y - gap, note.w_model * self.f + 2 * gap,
+                                       note.label.Height + 2 * gap))
+        self.dc.PushTransform(MatrixTransform(Matrix(self.stretch, 0, 0, 1, p.X, p.Y)))
+        self.dc.DrawText(note.label, Point(0, 0))
+        self.dc.Pop()
 
     def finish(self, width, height):
         self.dc.Close()

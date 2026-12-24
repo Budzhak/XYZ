@@ -233,20 +233,23 @@ class SystemRows(object):
             sid = p.AsElementId()
             if idv(sid) < 0:
                 continue
-            key = (pipe, idv(sid))
+            # У оборудования оба параметра могут указывать на один тип.
+            # Дисциплину определяет сам тип системы, а не имя параметра.
+            key = idv(sid)
             if key not in self.found:
                 st = self.doc.GetElement(sid)
                 color = getattr(st, 'LineColor', None)
-                tid = self.sample(pipe)
                 if color is None or not color.IsValid:
                     self.found[key] = None
                     continue
+                is_pipe = idv(st.Category.Id) == int(BuiltInCategory.OST_PipingSystem)
+                tid = self.sample(is_pipe)
                 code = getattr(st, 'Abbreviation', None) or u''
                 desc = (_pstr(st, u'Комментарии к типоразмеру') or _pstr(st, u'Описание')
                         or _pstr(st, u'Type Comments') or _pstr(st, u'Description') or _name(st))
                 self.found[key] = dict(type_id=tid or -1, system_id=idv(sid), rgb=(color.Red, color.Green, color.Blue),
                                        key=key, cat_id=idv(st.Category.Id), cat=u'Цвета систем',
-                                       family=u'Труба' if pipe else u'Воздуховод', type=_name(st),
+                                       family=u'Труба' if is_pipe else u'Воздуховод', type=_name(st),
                                        name=desc, mark=code, main=True, ids=set(), systems=set(),
                                        sheets=set(), views=set(), count=0, sys_text=u'')
             r = self.found[key]
@@ -340,11 +343,104 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
     return out, dict(views=n_views, elements=n_el, hidden=n_hid, colors=systems.rows())
 
 
-def merge_same(rows):
-    """Типы одного семейства с одинаковым наименованием — одной строкой (обозначение — первого типа)."""
+def _size_signature(r, compact=True):
+    """Отделяем серию и исполнение от типовых обозначений габаритов."""
+    family = (r.get('family') or u'').strip().lower()
+    name = (r.get('name') or u'').strip()
+    mark = (r.get('mark') or u'').strip()
+    if not family or not name or r.get('rgb') or not r.get('main'):
+        return None
+    # Общие решётки, работающие на приток и вытяжку, имеют разные RFA.
+    family = re.sub(u'[_ -]+(?:sup|ret|воздухозабор|выброс|приточн(?:ая|ый)|вытяжн(?:ая|ой)|приток|вытяжка)$',
+                    u'', family)
+    dims = u'(?<!\\d)\\d{2,5}(?:\\s*[xхХX×]\\s*\\d{2,5}){1,2}(?!\\d)'
+    if not mark and not re.search(dims, r.get('type') or u''):
+        return None
+    if not mark:
+        mark = r['type']
+    family = re.sub(dims, u'#', family)
+    # Сохраняем число щелей, ширину, серию и вид изделия. Длина и цвет
+    # щелевого диффузора не меняют условное обозначение.
+    slot = re.match(u'^(.+?[- ](?:\\d+[xхХX×])?\\d{1,3})-[A-Za-zА-Яа-я]-(\\d{3,5})(-.+)$', mark)
+    label = re.sub(u'(?i)[, ]+длин(?:а|ой)\\s*\\d+(?:[.,]\\d+)?\\s*(?:мм)?(?=,|$)', u'', name)
+    label = re.sub(dims + u'(?:\\s*мм)?', u'', label, flags=re.I)
+    label = label.replace(u'--', u'-…-')
+    label = re.sub(u'(?i)(?:,\\s*муфта\\s*)?[ø⌀∅]\\s*\\d+(?:\\s*мм)?', u'', label)
+    if slot and u'щелев' in name.lower():
+        # У линейных диффузоров обозначаем всю серию, включая 2x40 и
+        # разные варианты потока. Уголки и декоративные вставки самостоятельны.
+        if compact and not re.search(u'углов|декоратив|corner', name.lower() + u' ' + family):
+            series = re.sub(u'[- ](?:\\d+[xхХX×])?\\d{1,3}$', u'', slot.group(1))
+            label = re.split(u'(?i)[, ]+(?:(?:горизонтальный|вертикальный) поток|ширина щели|цвет по RAL)',
+                             name, 1)[0].strip(u' ,')
+            if label and series:
+                return (u'slot', series.lower(), label.lower()), series + u'…', label
+        # После ширины в спецификации идут длина, цвет и комплектация
+        # (в том числе торцевые пластины). В легенде у них один символ.
+        label = re.sub(u'(?i),\\s*цвет\\s+по\\s+RAL\\s*\\d+(?:\\s*\\([^)]*\\))?', u'', label)
+        label = re.sub(u'(?i),\\s*(?:самостоятельный диффузор\\s*:\\s*)?(?:элемент\\s*\\+\\s*)?'
+                       u'(?:\\d+\\s+)?торцевы[а-я]+\\s+пластин[а-я]*[^,]*$', u'', label)
+        label = re.sub(u'(?i)(ширина щели\\s+[\\dxх×]+)(?:\\s*мм)?$', u'\\1 мм', label)
+        series = re.sub(u'(?<=\\d)[хХX×](?=\\d)', u'x', slot.group(1))
+        short = series + u'-…'
+        code = series + u'-#' + slot.group(3)
+    elif mark.upper().startswith(u'КСД ') and u'ксд_щель' in family:
+        width = re.match(u'(?i)^КСД\\s+(\\d+)\\s*[xх×]\\s*\\d+$', mark)
+        if not width:
+            return None
+        code = short = u'КСД ' + width.group(1)
+        label = re.sub(u'(?i),\\s*с щелью\\s*\\d+\\s*мм$', u'', label)
+        label += u', щель %s мм' % width.group(1)
+    elif re.match(u'(?i)^ARNU\\d{2,3}GM\\dA4$', mark) and u'middle_static_duct' in family:
+        # Габарит корпуса M1/M2/M3 меняется с мощностью канального блока.
+        family = re.sub(u'_m\\d+(?=_v|$)', u'_m', family)
+        code, short = u'ARNU#GM#A4', u'ARNU…GM…'
+    else:
+        code = re.sub(dims + u'(?:\\s*мм)?', u'#', mark, flags=re.I)
+        code = re.sub(u'(?i)[ø⌀∅]\\s*\\d+', u'#', code)
+        diameter = re.match(u'^(.+?)[- ]+[øØ⌀∅]\\s*(\\d+)$', mark)
+        if diameter:
+            label = re.sub(re.escape(diameter.group(1)) + u'\\s+' + diameter.group(2) +
+                           u'(?:[-хx×]\\d+)?$', diameter.group(1), label)
+        code = re.sub(u'\\s+\\d{2,5}(?:\\s*мм)?$', u' #', code)
+        short = code.rstrip(u'# -_') if code.endswith('#') else code.replace('#', u'…')
+        model = re.match(u'^([^\\d\\s]+-)(\\d{2,5}(?:/\\d+)?)([^\\d]*)$', mark)
+        if model:
+            code = model.group(1) + u'#' + model.group(3)
+            short = model.group(1) + u'…'
+            family = family.replace(mark.lower(), code.lower())
+            # Названия библиотек разных вентиляторов могут не совпадать.
+            # Для серии TD-SILENT сверяем полное обозначение и назначение.
+            if code.upper() == u'TD-# SILENT' and u'td-silent' in family:
+                family = u'td-silent'
+        if not r.get('mark'):
+            short = u''
+        elif not short or short == u'…':
+            return None
+    label = u' '.join(label.split()).strip(u' ,;–-')
+    if not label:
+        return None
+    return (family, code.lower(), label.lower()), short, label
+
+
+def legend_rows(rows, opt, excluded=None):
+    if opt.get('group_sizes', not opt.get('merge')):
+        return merge_same(rows, True, excluded, compact=opt.get('row_grouping') != 'width')
+    return merge_same(rows) if opt.get('merge') else list(rows)
+
+
+def merge_same(rows, group_sizes=False, excluded=None, compact=True):
+    """Строгое объединение по названию или компактные строки по серии и габаритам."""
     out, seen = [], {}
     for r in rows:
-        k = (r.get('sheet_num'), r.get('system_id'), r['cat_id'], r['family'], (r.get('name') or u'').strip().lower())
+        signature = _size_signature(r, compact) if group_sizes and not (excluded and row_key(r) in excluded) else None
+        if signature:
+            identity = signature[0]
+        elif group_sizes:
+            identity = (row_key(r),)
+        else:
+            identity = (r['family'], (r.get('name') or u'').strip().lower())
+        k = (r.get('sheet_num'), r.get('system_id'), r['cat_id'], identity)
         m = seen.get(k)
         if m is None:
             m = dict(r)
@@ -354,6 +450,8 @@ def merge_same(rows):
             m['views'] = set(r.get('views') or [])
             m['merged'] = 1
             m['_keys'] = [row_key(r)]
+            if signature:
+                m['members'] = [r.get('mark') or r['type']]
             seen[k] = m
             out.append(m)
         else:
@@ -364,6 +462,16 @@ def merge_same(rows):
             m['merged'] += 1
             m['_keys'].append(row_key(r))
             m['main'] = m['main'] or r['main']
+            if signature:
+                m['members'].append(r.get('mark') or r['type'])
+                m['mark'], m['name'] = signature[1:]
+                # Для вентиляторов берём старшую модель серии. У младших
+                # типоразмеров мелкие детали плохо читаются в масштабе легенды.
+                if signature[1].endswith(u'-…') and u'вентилятор' in m['name'].lower():
+                    if nat_key(m['members'][-1]) > nat_key(m.get('_sample_mark', m['members'][0])):
+                        m['_sample_mark'] = m['members'][-1]
+                        for field in ('type_id', 'type', 'sample_id', 'family'):
+                            m[field] = r.get(field)
     for m in out:
         m['count'] = len(m['ids'])
         m['sys_text'] = u', '.join(sorted(m['systems'], key=nat_key))
@@ -410,13 +518,9 @@ def text_types(doc):
 
 
 def _italic_of(t):
-    """Курсив ли у типа текста: True / False / None (неизвестно).
-
-    В Revit 2025 у BuiltInParameter нет TEXT_ITALIC/TEXT_BOLD — курсив лежит в параметре
-    типа «Курсив» (Yes/No), поэтому ищем его по имени.
-    """
+    """Курсив типа текста, с запасным поиском по имени параметра."""
     try:
-        p = t.get_Parameter(BuiltInParameter.TEXT_ITALIC)
+        p = t.get_Parameter(BuiltInParameter.TEXT_STYLE_ITALIC)
         if p is not None and p.HasValue:
             return bool(p.AsInteger())
     except Exception:
@@ -476,8 +580,22 @@ def _tt_info(t):
                 pass
     except Exception:
         pass
+    def value(key, default, real=False):
+        try:
+            p = t.get_Parameter(getattr(BuiltInParameter, key))
+            if p is not None and p.HasValue:
+                return p.AsDouble() if real else p.AsInteger()
+        except Exception:
+            pass
+        return default
+
+    color = value('LINE_COLOR', 0)
     return dict(name=_name(t), id=t.Id, italic=_italic_of(t), size=size, box=box,
-                leader=leader, bg=bg, font=font)
+                leader=leader, bg=value('TEXT_BACKGROUND', int(not bg)) == 0, font=font,
+                bold=bool(value('TEXT_STYLE_BOLD', 0)), underline=bool(value('TEXT_STYLE_UNDERLINE', 0)),
+                width_scale=value('TEXT_WIDTH_SCALE', 1.0, True),
+                border_mm=value('LEADER_OFFSET_SHEET', 0.0, True) * FT,
+                color=(color & 255, (color >> 8) & 255, (color >> 16) & 255))
 
 
 def text_type_info(doc):
@@ -495,10 +613,10 @@ def text_type_info(doc):
 def _text_rank(i, want_font):
     """Чем меньше значение — тем лучше тип текста по умолчанию (0 — лучший)."""
     r = 0
-    if i['italic']:
+    if i['italic'] or i.get('bold') or i.get('underline'):
         r += 100
-    if i['box']:
-        r += 40
+    if i.get('color', (0, 0, 0)) != (0, 0, 0):
+        r += 80
     if i['leader']:
         r += 20
     if i['bg']:
@@ -509,13 +627,15 @@ def _text_rank(i, want_font):
     return r
 
 
-def default_text_type(doc):
-    """Тип текста по умолчанию: без курсива, без рамки, без выноски, кегль ~2.5 мм,
-    шрифт — как у типа по умолчанию проекта. Если в проекте есть некурсивный тип — выбирается он.
-
-    Детали шрифта — штатными средствами Revit (тип текстового примечания), своих костылей нет.
-    """
-    infos = text_type_info(doc)
+def default_text_type(doc, infos=None):
+    """Для новой легенды предпочитаем обычный чёрный ADSK 2,5 мм без рамки."""
+    if infos is None:
+        infos = text_type_info(doc)
+    for i in infos:
+        if (i['name'].lower().replace(',', '.') == u'adsk_основной текст_2.5'
+                and not i['box'] and not i['italic'] and not i.get('bold') and not i.get('underline')
+                and i.get('color') == (0, 0, 0)):
+            return i['name']
     want_font = u''
     try:
         t = doc.GetElement(doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType))
@@ -526,7 +646,7 @@ def default_text_type(doc):
     best = None
     for i in infos:
         r = _text_rank(i, want_font)
-        k = (r, nat_key(i['name']))
+        k = (bool(i['box']), r, nat_key(i['name']))
         if best is None or k < best[0]:
             best = (k, i)
     return best[1]['name'] if best else u''
@@ -674,6 +794,51 @@ def _bb(el, lg):
     except Exception:
         pass
     return None
+
+
+def _graphic_box(el, view):
+    """Габариты видимых примитивов в координатах легенды, без ручек и пустых зон RFA."""
+    from Autodesk.Revit.DB import Options, GeometryInstance, Solid, Curve, PolyLine, Mesh, Visibility
+
+    def points(objects):
+        for obj in objects:
+            if obj.Visibility != Visibility.Visible:
+                continue
+            if isinstance(obj, GeometryInstance):
+                for pt in points(obj.GetInstanceGeometry()):
+                    yield pt
+            elif isinstance(obj, Solid) and obj.Faces.Size:
+                box = obj.GetBoundingBox()
+                lo, hi, tr = box.Min, box.Max, box.Transform
+                for x in (lo.X, hi.X):
+                    for y in (lo.Y, hi.Y):
+                        for z in (lo.Z, hi.Z):
+                            yield tr.OfPoint(XYZ(x, y, z))
+            elif isinstance(obj, Curve) and obj.IsBound:
+                for pt in obj.Tessellate():
+                    yield pt
+            elif isinstance(obj, PolyLine):
+                for pt in obj.GetCoordinates():
+                    yield pt
+            elif isinstance(obj, Mesh):
+                for pt in obj.Vertices:
+                    yield pt
+
+    try:
+        opts = Options()
+        opts.View = view
+        opts.IncludeNonVisibleObjects = False
+        geometry = el.get_Geometry(opts)
+        if geometry is not None:
+            xs, ys = [], []
+            for pt in points(geometry):
+                xs.append(pt.X)
+                ys.append(pt.Y)
+            if xs and (max(xs) > min(xs) or max(ys) > min(ys)):
+                return min(xs), min(ys), max(xs), max(ys)
+    except Exception:
+        pass
+    return _bb(el, view)
 
 
 def _sec_of(r, sections):
@@ -1028,7 +1193,7 @@ def _gfx_grid(doc, lg, comps, y0=0.0):
         for j, c in enumerate(row):
             if c is None:
                 continue
-            b = _bb(c, lg)
+            b = _graphic_box(c, lg)
             if not b:
                 continue
             widths[j] = max(widths[j], b[2] - b[0])
@@ -1047,11 +1212,12 @@ def _gfx_grid(doc, lg, comps, y0=0.0):
         for j, c in enumerate(row):
             if c is None or j >= len(xs):
                 continue
-            b = _bb(c, lg)
+            b = _graphic_box(c, lg)
             if not b:
                 continue
             try:
-                ElementTransformUtils.MoveElement(doc, c.Id, XYZ(xs[j] - b[0], (ytop - h) - b[1], 0))
+                ElementTransformUtils.MoveElement(doc, c.Id, XYZ(xs[j] + (widths[j] - b[0] - b[2]) / 2,
+                                                                ytop - (h + b[1] + b[3]) / 2, 0))
                 n += 1
             except Exception:
                 pass
@@ -1193,7 +1359,7 @@ def build(doc, rows, opt):
                 errs.append(u'имя черновика: %s' % ex)
     elif not keep_name:
         lg.Name = unique_name(doc, opt.get('name') or PREFIX)
-    S = int(opt.get('scale') or 50)
+    S = int(opt.get('scale') or 100)
     try:
         lg.Scale = S
     except Exception as ex:
@@ -1281,7 +1447,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
     def row_dirs(r):
         if r.get('rgb') and swatch != 'model':
             return []
-        vs = r.get('views') or default_views
+        vs = r.get('views') or ([PROJ_3D] if r.get('rgb') else default_views)
         vs = [int(v) for v in vs]
         plan = [v for v in vs if v == PROJ_PLAN]
         mid = [v for v in vs if v != PROJ_PLAN and v != PROJ_3D]
@@ -1354,6 +1520,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
     comp_map = []
     master = None
     done, refused = {}, set()
+    pending_models = set()
     by_type = {}                            # тип → первый компонент этого типа (копия без смены типа)
     for i, r in enumerate(rows):
         row = [None] * ncols
@@ -1364,6 +1531,11 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
             if preview is not None:
                 c = preview.component(r, cv)
             elif seed is not None and key not in refused:
+                # До регенерации копия может получить геометрию исходной
+                # решётки, хотя LEGEND_COMPONENT уже указывает на воздуховод.
+                if r.get('rgb') and r['type_id'] in pending_models:
+                    doc.Regenerate()
+                    pending_models.clear()
                 try:
                     if key in done:
                         c = _copy_same(doc, done[key])
@@ -1387,6 +1559,8 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
                 if c is None:
                     refused.add(key)
                 else:
+                    if key not in done:
+                        pending_models.add(r['type_id'])
                     done[key] = c
                     if r['type_id'] not in by_type:
                         by_type[r['type_id']] = c
@@ -1402,6 +1576,8 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
                 except Exception:
                     adir = cv
             crow.append([slot, cv, adir, c])   # список, а не кортеж: расстановка подменяет элемент на копию
+        if preview is None and r.get('rgb') and dirs[i] and not all(rec[3] is not None and rec[1] == rec[2] for rec in crow):
+            raise ValueError(u'Не удалось разместить компонент системы «%s». Выберите другую проекцию, квадрат или круг.' % r['name'])
         if dirs[i] and not any(row):
             nosym.append(r.get('name') or u'')
         comps.append(row)
@@ -1432,7 +1608,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
         key = idv(el.Id)
         if key in _cache:
             return _cache[key]
-        b = _bb(el, lg)
+        b = _graphic_box(el, lg)
         res = ((b[2] - b[0], b[3] - b[1], b) if b else (0.0, 0.0, None))
         _cache[key] = res
         return res
@@ -1520,7 +1696,16 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
 
     pending = []                             # все заготовки: замер габаритов и удаление пробных заметок
 
+    # Ширина TextNote не включает рамку. Оставляем по 0,25 мм до края ячейки.
+    if preview is None:
+        style = _tt_info(doc.GetElement(tt_id))
+        frame_inset = (style['border_mm'] + 0.25) * k if style['box'] else 0.0
+    else:
+        frame_inset = preview.frame_inset_mm * k
+
     def mk(w_model, text, align=None):
+        if w_model > 2 * frame_inset + k:
+            w_model -= 2 * frame_inset
         n = _Note(text, w_model, align)
         if preview is not None:
             n.bb = preview.measure(n)
@@ -1650,7 +1835,7 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
                 fp['copy'] += 1
                 if fp['copy'] <= 2:
                     # первые две копии: проверяем, что Revit применил смещение, и меряем цену копии
-                    b2 = _bb(c2, lg)
+                    b2 = _graphic_box(c2, lg)
                     if b2 is None or abs(b2[0] - (b[0] + tx)) > 1e-3 or abs(b2[1] - (b[1] + ty)) > 1e-3:
                         fp['on'] = False       # смещение не применилось — дальше MoveElement
                     elif fp['copy'] == 2:
@@ -1862,6 +2047,18 @@ def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
         return preview.finish(x_right, -min(f[2] for f in frames))
 
     doc.Regenerate()
+    if swatch == 'model':
+        visible = set(idv(eid) for eid in FilteredElementCollector(doc, lg.Id).OfCategory(
+            BuiltInCategory.OST_LegendComponents).ToElementIds()) if any(r.get('rgb') for r in rows) else set()
+        for r, records in zip(rows, comp_map):
+            if not r.get('rgb'):
+                continue
+            for slot, cv, actual, component in records:
+                box = _bb(component, lg)
+                if (not box or box[2] <= box[0] or box[3] <= box[1] or idv(component.Id) not in visible
+                        or component.IsHidden(lg)
+                        or idv(component.get_Parameter(BuiltInParameter.LEGEND_COMPONENT).AsElementId()) != r['type_id']):
+                    raise ValueError(u'Компонент системы «%s» не отображается. Сборка отменена.' % r['name'])
     return dict(view=lg, name=lg.Name, placed=placed, nosym=nosym, errors=errs, rows=len(rows),
                 cols=ncols, comp_map=comp_map, row_data=rows, timing=timing,
                 place=dict(copy=fp['copy'], move=fp['move'], t_copy=fp['t']))
@@ -1968,7 +2165,7 @@ def _proj_columns(doc, lg, x_gr):
                 continue
         except Exception:
             continue
-        b = _bb(e, lg)
+        b = _graphic_box(e, lg)
         if b is None:
             continue
         xc = (b[0] + b[2]) / 2.0
@@ -2012,7 +2209,8 @@ def read_legend_settings(doc, lg):
         out['unknown'] = list(keys)
         return out
     k = S / FT                       # 1 мм листа → футы модели (как в build)
-    notes, segs = [], []
+    out['c']['scale'] = S
+    notes, segs, types = [], [], {}
     try:
         els = list(FilteredElementCollector(doc, lg.Id).WhereElementIsNotElementType())
     except Exception:
@@ -2029,6 +2227,8 @@ def read_legend_settings(doc, lg):
             n = _note_of(e, lg)
             if n is not None:
                 notes.append(n)
+                tid = e.GetTypeId()
+                types[tid] = types.get(tid, 0) + 1
             continue
         s = _curve_seg(e)                   # линию читаем по геометрии: bbox у кривых бывает пустым
         if s is None:
@@ -2041,6 +2241,8 @@ def read_legend_settings(doc, lg):
     if not notes:                    # легенда без текстов — настроек в ней не прочитать
         out['unknown'] = list(keys)
         return out
+    if types:
+        out['c']['text_type'] = _name(doc.GetElement(max(types, key=types.get)))
     heads = [n for n in notes if (n['text'] or u'').strip() in HEAD_TEXTS]
     hor = [s for s in segs if s[0] == 'h']
     ver = [s for s in segs if s[0] == 'v']

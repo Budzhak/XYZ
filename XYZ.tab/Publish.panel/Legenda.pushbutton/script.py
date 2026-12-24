@@ -45,6 +45,14 @@ uidoc = revit.uidoc
 TITLE = u'Легенда обозначений'
 KEY = 'legend'
 SWATCHES = ('square', 'circle', 'model')
+ROW_GROUPS = ('series', 'width', 'name', 'none')
+
+
+def row_grouping(cfg):
+    # Прежние галочки сохранялись автоматически, даже если их не трогали.
+    # После первого выбора в новом списке запоминаем выбранный режим.
+    value = cfg.get('row_grouping')
+    return value if value in ROW_GROUPS else 'series'
 
 # --- оценка времени сборки (06.12.2026) ---------------------------------
 # Замер инженера: 49 строк / 4 проекции → 196 компонентов → сборка 171 с.
@@ -81,9 +89,13 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
      <RowDefinition Height="*" MinHeight="120"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <TextBlock Grid.Row="0" Text="Что собирать" FontWeight="SemiBold" Margin="0,0,0,8"/>
-    <ComboBox x:Name="cbColl" Grid.Row="1" MinHeight="26" Margin="0,0,0,6"/>
+    <StackPanel Grid.Row="1">
+     <Button x:Name="bCur" HorizontalContentAlignment="Stretch" Margin="0,0,0,6" Padding="10,4">
+      <TextBlock x:Name="tCur" Text="Текущий лист" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+     </Button>
+     <ComboBox x:Name="cbColl" MinHeight="26" Margin="0,0,0,6"/>
+    </StackPanel>
     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,6">
-     <Button x:Name="bCur" Content="Текущий" MinWidth="68" Margin="0,0,4,0"/>
      <Button x:Name="bAll" Content="Все" MinWidth="52" Margin="0,0,4,0"/>
      <Button x:Name="bNone" Content="Ничего" MinWidth="66"/>
      <TextBlock x:Name="tSheets" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#7A847C"/>
@@ -117,9 +129,14 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
    </Grid.RowDefinitions>
 
    <ScrollViewer x:Name="scTop" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <TabControl SelectedIndex="1" BorderBrush="#CDDAD0">
+    <TabControl x:Name="tabsOptions" SelectedIndex="0" BorderBrush="#CDDAD0">
      <TabItem Header="Структура и проекции" Padding="12,6">
-     <Grid Margin="10,8">
+     <StackPanel Margin="10,8">
+      <DockPanel Margin="0,0,0,8">
+       <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Доработка существующей легенды" Margin="0,0,10,0"/>
+       <ComboBox x:Name="cbLegend" MinHeight="26" ToolTip="При доработке выбранный вид будет обновлён на месте"/>
+      </DockPanel>
+     <Grid>
       <Grid.ColumnDefinitions>
        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
@@ -151,7 +168,13 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
         <TextBox x:Name="tbScale" Width="54" MinHeight="24"/>
         <ComboBox x:Name="cbScale" Width="84" MinHeight="24" Margin="4,0,0,0"/>
        </StackPanel>
-       <CheckBox x:Name="ckMerge" Content="Объединять одинаковые названия" Margin="0,6,0,0"/>
+       <TextBlock Text="Объединение строк" FontSize="11" Foreground="#7A847C"/>
+       <ComboBox x:Name="cbRows" MinHeight="24" ToolTip="В одной строке серии показан один образец и суммарное количество. Для просмотра исходных марок выберите строку и наведите на её заголовок.">
+        <ComboBoxItem Content="По сериям — одна строка на серию"/>
+        <ComboBoxItem Content="По сериям с учётом ширины щели и исполнения"/>
+        <ComboBoxItem Content="По одинаковым названиям в семействе"/>
+        <ComboBoxItem Content="Без объединения — все типоразмеры"/>
+       </ComboBox>
       </StackPanel>
       <StackPanel Grid.Column="2">
        <TextBlock Text="Ширина на листе, мм" FontWeight="SemiBold" Margin="0,0,0,8"/>
@@ -161,6 +184,7 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
        <DockPanel><TextBox DockPanel.Dock="Right" x:Name="tbPadText" Width="68"/><TextBlock VerticalAlignment="Center" Text="Отступ текста"/></DockPanel>
       </StackPanel>
      </Grid>
+     </StackPanel>
      </TabItem>
      <TabItem Header="Оформление и примечание" Padding="12,6">
      <Grid Margin="10,8">
@@ -187,7 +211,7 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
        <CheckBox x:Name="ckSys" Content="Системы" Margin="0,0,0,6"/>
        <CheckBox x:Name="ckCnt" Content="Количество" Margin="0,0,0,6"/>
        <DockPanel LastChildFill="True">
-       <CheckBox x:Name="ckColors" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" Content="Цвета систем" ToolTip="Образцы воздуховодов и труб для систем, найденных на видах. Цвет линии задан типом системы. Марку и описание можно менять в составе строк."/>
+       <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" Text="Цвета систем"/>
        <ComboBox x:Name="cbSwatch" MinHeight="24" ToolTip="Форма образца цвета системы"/>
        </DockPanel>
       </StackPanel>
@@ -195,9 +219,7 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
      </TabItem>
      <TabItem Header="Текст и название" Padding="12,6">
       <StackPanel Margin="10,8">
-       <TextBlock Text="Доработка существующей легенды" Margin="0,0,0,4"/>
-       <ComboBox x:Name="cbLegend" MinHeight="26" ToolTip="При доработке выбранный вид будет обновлён на месте"/>
-       <Grid Margin="0,10,0,10">
+       <Grid Margin="0,0,0,10">
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
         <StackPanel Margin="0,0,12,0"><TextBlock Text="Тип текста из проекта" Height="24"/><ComboBox x:Name="cbText" MinHeight="26"/></StackPanel>
         <StackPanel Grid.Column="1" Margin="0,0,12,0"><CheckBox x:Name="ckTitle" Content="Заголовок над таблицей" Height="24"/><TextBox x:Name="tbTitle" MinHeight="26"/></StackPanel>
@@ -575,6 +597,33 @@ def preselected():
     return ids
 
 
+def current_sheet_ids():
+    """Лист Revit или все листы, где размещён активный вид."""
+    av = doc.ActiveView
+    if av is None:
+        return set()
+    if isinstance(av, DB.ViewSheet):
+        return {L.idv(av.Id)}
+    return set(L.idv(sh.Id) for sh in L.legend_sheets(doc, av))
+
+
+def open_sheet_ids():
+    try:
+        return set(L.idv(w.ViewId) for w in uidoc.GetOpenUIViews())
+    except Exception:
+        return set()
+
+
+def sheet_key(sh):
+    return u'uid:' + sh.UniqueId
+
+
+def sheet_matches(sh, keys, allow_legacy=True):
+    # Старые версии сохраняли только номер и название.
+    return (sheet_key(sh) in keys or
+            (allow_legacy and u'%s|%s' % ((sh.SheetNumber or u'').strip(), sh.Name or u'') in keys))
+
+
 # ------------------------------------------------------------------ легенды и оценка
 
 LEG_CFG_PREFIX = u'legend_cfg_'
@@ -767,9 +816,12 @@ def estimate_seconds(rows_data, default_views=0, legends=1):
 def row_state_key(r):
     """Ключ строки легенды для сохранения настроек: категория | тип | лист.
 
-    Берём штатный L.row_key — он устойчив и строковый (в JSON кладём строку).
+    Группа хранит правки отдельно от исходных типоразмеров.
     """
     try:
+        if len(r.get('_keys') or []) > 1:
+            prefix = u'sizes:' if r.get('members') else u'name:'
+            return prefix + u';'.join(sorted(r['_keys']))
         return L.row_key(r)
     except Exception:
         return u''
@@ -852,6 +904,7 @@ class Win(forms.WPFWindow):
         infos = L.text_type_info(doc)
         self.text_infos = infos
         self.text_names = [i['name'] for i in infos]
+        self.new_text_type = L.default_text_type(doc, infos)
         for inf in infos:
             label = inf['name']
             if inf['size']:
@@ -888,9 +941,12 @@ class Win(forms.WPFWindow):
         for n in colls:
             self.cbColl.Items.Add(n or u'(без коллекции)')
         # --- настройки: общие плагина или сохранённые легенды ---
-        for title in (u'Квадрат', u'Круг', u'Воздуховод / труба'):
+        for title in (u'Квадрат', u'Круг', u'Воздуховод / труба', u'Не показывать'):
             self.cbSwatch.Items.Add(title)
-        self.apply_cfg(self.cfg)
+        self.apply_cfg(dict(self.cfg, scale=100, coll=None, text_type=self.new_text_type))
+        self.init_current_sheet()
+        if pre and self.cbMode.SelectedIndex == 2:
+            self.cbMode.SelectedIndex = 0
         # --- легенды проекта, созданные этим скриптом ---
         self.legend_items = script_legends(doc)
         self.cbLegend.Items.Add(u'(новая легенда)')
@@ -916,8 +972,10 @@ class Win(forms.WPFWindow):
         self.bSave.Visibility = Visibility.Collapsed
         self.bSave.Click += self.guard(self.on_save)
         self.bClose.Click += self.guard(lambda s, e: self.Close())
-        for ck in (self.ckSys, self.ckCnt, self.ckMerge, self.ckColors):
+        for ck in (self.ckSys, self.ckCnt):
             ck.Click += self.guard(lambda s, e: self.fill_table())
+        self.cbSwatch.SelectionChanged += self.guard(self.on_row_options)
+        self.cbRows.SelectionChanged += self.guard(self.on_row_options)
         # галка «поля» меняет состав колонок таблицы
         self.ckFields.Click += self.guard(lambda s, e: self.build_columns())
         self.ckShowAll.Click += self.guard(self.on_showall)
@@ -995,7 +1053,7 @@ class Win(forms.WPFWindow):
                    self.ckView, self.ckTitle):
             ck.Click += self.queue_preview
         for cb in (self.cbSecMode, self.cbLayout, self.cbGroup, self.cbProj,
-                   self.cbDetail, self.cbVisual, self.cbText, self.cbPage, self.cbSwatch):
+                   self.cbDetail, self.cbVisual, self.cbText, self.cbPage):
             cb.SelectionChanged += self.queue_preview
         for tb in (self.tbSec, self.tbScale, self.tbWDesc, self.tbWMark, self.tbWGraf,
                    self.tbPadText, self.tbTitle, self.tbMax):
@@ -1179,6 +1237,11 @@ class Win(forms.WPFWindow):
         self.tRow.Text = (u'№ %s  ·  %s' % (dr[u'_n'], dr[u'Марка'] or dr[u'Наименование']) if one
                           else u'Выбрано строк · %d' % len(rows))
         self.tRow.ToolTip = dr[u'Наименование'] if one else self.tRow.Text
+        if one:
+            members = self.shown[int(dr[u'_i'])].get('members', [])
+            if len(members) > 1:
+                self.tRow.Text += u'  ·  Типов %d' % len(members)
+                self.tRow.ToolTip = u'\n'.join(members)
         self.bEdit.Visibility = Visibility.Visible if one else Visibility.Collapsed
         key = self.keys_for(dr)[0] if one else None
         if key != self.edit_key or not one:
@@ -1361,6 +1424,12 @@ class Win(forms.WPFWindow):
         self.finish_row_changes()
 
     def jump_colors(self, s, e):
+        if self.cbSwatch.SelectedIndex == len(SWATCHES):
+            self.cbSwatch.SelectedIndex = 2
+            self.redraw()
+        if self.jump_point is None and self.colors:
+            self.status(u'Проверьте исключённые строки «Цвета систем», виды и ограничение числа строк.', True)
+            return
         if self.jump_point is None or self.paper.Source is None:
             return
         scale = self.paper.Width / self.image_size[0]
@@ -1436,7 +1505,6 @@ class Win(forms.WPFWindow):
             self.clear_selection()
         for ck in (self.ckFrame, self.ckHLines, self.ckVLines):
             ck.IsEnabled = bool(self.ckGrid.IsChecked)
-        self.cbSwatch.IsEnabled = bool(self.ckColors.IsChecked)
         self.ckHeadRule.IsEnabled = bool(self.ckHead.IsChecked)
         self.ckProjectionTitles.IsEnabled = bool(self.ckHead.IsChecked)
         self.tbTitle.IsEnabled = bool(self.ckTitle.IsChecked)
@@ -1495,7 +1563,9 @@ class Win(forms.WPFWindow):
             self.resize_paper()
             self.tEmpty.Text = u''
             self.jump_point = sheet.anchors[0] if sheet.anchors else None
-            self.bJump.Visibility = Visibility.Visible if sheet.anchors else Visibility.Collapsed
+            self.bJump.Visibility = Visibility.Visible if self.colors else Visibility.Collapsed
+            self.bJump.Content = (u'К цветам' if sheet.anchors else
+                                  (u'Цвета не попали в легенду' if options['colors'] else u'Добавить цвета систем'))
             self.tPaper.Text = u'Строк %d   ·   1:%d   ·   %s' % (
                 sum(len(group) for _, group in plan), options['scale'], self.cbVisual.SelectedItem.Content)
             if sheet.fallback:
@@ -1591,6 +1661,7 @@ class Win(forms.WPFWindow):
     def on_loaded(self, s, e):
         """Окно показали — пересчитать высоту блока под реальный размер."""
         self.on_resize(s, e)
+        self.scroll_to_sheet()
 
     def on_resize(self, s, e):
         """Пересчитать высоту блока настроек под текущий размер окна."""
@@ -1680,13 +1751,25 @@ class Win(forms.WPFWindow):
         self.count_sheets()
 
     def restore_sheets(self, keys):
-        """Отметить листы по сохранённым ключам «номер|имя»."""
+        """Восстановить точный набор листов, включая одноимённые в разных коллекциях."""
         want = set(keys or [])
+        ids = set()
+        i = self.cbColl.SelectedIndex
         for sh, coll, text in self.sheets:
-            k = u'%s|%s' % ((sh.SheetNumber or u'').strip(), sh.Name or u'')
-            self.sheet_state[L.idv(sh.Id)] = (k in want)
+            if sheet_matches(sh, want, i <= 0 or coll == self.colls[i - 1]):
+                ids.add(L.idv(sh.Id))
+        self.show_sheets(ids)
+
+    def show_sheets(self, ids):
+        for key in self.sheet_state:
+            self.sheet_state[key] = (key in ids)
+        if ids:
+            self.tbFind.Text = u''
+            self.reveal_collection(ids)
         self.build_sheet_list()
         self.count_sheets()
+        if ids:
+            self.defer(self.scroll_to_sheet)
 
 
     # ------------------------------------------------- настройки и доработка легенды
@@ -1699,7 +1782,7 @@ class Win(forms.WPFWindow):
         c = c or {}
         # --- поля и флажки ---
         self.tbParam.Text = c.get('param', u'ADSK_Наименование')
-        self.tbScale.Text = unicode(c.get('scale', 50))
+        self.tbScale.Text = unicode(c.get('scale', 100))
         # заголовок над таблицей по умолчанию выключен — поле показываем вместе с флажком
         self.ckTitle.IsChecked = bool(c.get('show_title', False))
         self.tbTitle.Text = c.get('title_raw') or ((c.get('title') or u'') if bool(c.get('show_title')) else u'')
@@ -1714,11 +1797,11 @@ class Win(forms.WPFWindow):
         self.ckProjectionTitles.IsChecked = bool(c.get('projection_titles', False))
         self.ckShowAll.IsChecked = bool(c.get('show_all', False))
         kind = c.get('swatch')
-        self.cbSwatch.SelectedIndex = SWATCHES.index(kind) if kind in SWATCHES else 0
-        self.ckColors.IsChecked = bool(c.get('colors', True))
+        self.cbSwatch.SelectedIndex = ((SWATCHES.index(kind) if kind in SWATCHES else 0)
+                                       if c.get('colors', True) else len(SWATCHES))
         self.ckSys.IsChecked = bool(c.get('sys', True))
         self.ckCnt.IsChecked = bool(c.get('cnt', False))
-        self.ckMerge.IsChecked = bool(c.get('merge', False))
+        self.cbRows.SelectedIndex = ROW_GROUPS.index(row_grouping(c))
         self.ckGrid.IsChecked = bool(c.get('grid', False))
         self.ckHead.IsChecked = bool(c.get('head', True))
         self.ckFields.IsChecked = bool(c.get('fields', True))
@@ -1741,20 +1824,7 @@ class Win(forms.WPFWindow):
                 di = i
         self.cbDetail.SelectedIndex = di
         self.cbVisual.SelectedIndex = 1 if c.get('display_style') == 'Wireframe' else 0
-        # тип текста: сохранённый, иначе — некурсивный по умолчанию
-        saved = c.get('text_type')
-        ti = -1
-        for i, inf in enumerate(self.text_infos or []):
-            if inf['name'] == saved and not inf['italic']:
-                ti = i
-        if ti < 0:
-            dn = L.default_text_type(doc)
-            for i, inf in enumerate(self.text_infos or []):
-                if inf['name'] == dn:
-                    ti = i
-        if ti < 0 and self.cbText.Items.Count:
-            ti = 0
-        self.cbText.SelectedIndex = ti
+        self.select_text_type(c.get('text_type'))
         self.mode = int(c.get('mode', 0) or 0)
         if self.mode >= len(MODES):
             self.mode = 0
@@ -1777,7 +1847,7 @@ class Win(forms.WPFWindow):
             if key == want:
                 gi = i
         self.cbGroup.SelectedIndex = gi
-        sv = unicode(c.get('scale', 50))
+        sv = unicode(c.get('scale', 100))
         self.cbScale.SelectedIndex = SCALES.index(sv) if sv in SCALES else SCALES.index(u'Другой')
         # --- коллекция листов ---
         want = c.get('coll')
@@ -1833,6 +1903,7 @@ class Win(forms.WPFWindow):
         self.bSave.Visibility = Visibility.Visible if i > 0 else Visibility.Collapsed
         if i <= 0:
             self.legend_view = None
+            self.select_text_type(self.new_text_type)
             self.bApply.Content = u'Создать легенду'
             self.name_auto = True
             self.suggest_name()
@@ -1867,6 +1938,11 @@ class Win(forms.WPFWindow):
             cfg = read.get('c') or {}
             unk = list(read.get('unknown') or [])
             # ставим только то, что прочитано; остальное окно не трогаем
+            self.select_text_type(cfg.get('text_type'))
+            if cfg.get('scale'):
+                sv = unicode(cfg['scale'])
+                self.tbScale.Text = sv
+                self.cbScale.SelectedIndex = SCALES.index(sv) if sv in SCALES else SCALES.index(u'Другой')
             if 'show_title' in cfg:
                 self.ckTitle.IsChecked = bool(cfg['show_title'])
             if 'title_raw' in cfg:
@@ -1897,10 +1973,7 @@ class Win(forms.WPFWindow):
         if not sheets:
             found = L.legend_sheets(doc, v)
             ids = set(L.idv(sh.Id) for sh in found)
-            for k in list(self.sheet_state.keys()):
-                self.sheet_state[k] = (k in ids)
-            self.build_sheet_list()
-            self.count_sheets()
+            self.show_sheets(ids)
             sheets = self.picked_sheets()
             if found and not sheets:
                 self.status(u'Доработка легенды «%s»: %s. Легенда стоит на листе, которого нет в '
@@ -1959,30 +2032,61 @@ class Win(forms.WPFWindow):
         self.source_changed()
         self.status(u'Режим: %s. Отметь листы и нажми «Сканировать листы».' % MODES[max(0, self.cbMode.SelectedIndex)])
 
+    def init_current_sheet(self):
+        ids = current_sheet_ids()
+        self.current = [item for item in self.sheets if L.idv(item[0].Id) in ids]
+        label = u'Текущий лист'
+        if not self.current:
+            opened = open_sheet_ids()
+            self.current = [item for item in self.sheets if L.idv(item[0].Id) in opened]
+            label = u'Открытые листы'
+        if not self.current:
+            self.tCur.Text = u'Текущий вид не на листе'
+            self.bCur.IsEnabled = False
+            return
+        if len(self.current) == 1:
+            sh, coll, text = self.current[0]
+            if not ids:
+                label = u'Открытый лист'
+            self.tCur.Text = label + u' · ' + text
+            self.bCur.ToolTip = u'Выбрать только этот лист\n' + (coll + u' · ' if coll else u'') + text
+        else:
+            self.tCur.Text = (u'Листы текущего вида' if ids else label) + u' (%d)  ▾' % len(self.current)
+            self.bCur.ToolTip = u'Выбрать один лист из списка'
+
+    def reveal_collection(self, ids):
+        collections = set(coll for sh, coll, text in self.sheets if L.idv(sh.Id) in ids)
+        self.cbColl.SelectedIndex = (self.colls.index(next(iter(collections))) + 1
+                                     if len(collections) == 1 else 0)
+
+    def scroll_to_sheet(self):
+        for cb, sh in self.boxes:
+            if cb.IsChecked:
+                self.lbSheets.SelectedItem = cb
+                self.lbSheets.ScrollIntoView(cb)
+                break
+
+    def choose_sheet(self, sh):
+        if self.cbMode.SelectedIndex == 2:
+            self.cbMode.SelectedIndex = 0
+        self.show_sheets({L.idv(sh.Id)})
+        self.status(u'Выбран лист %s — %s' % (sh.SheetNumber, sh.Name))
+
     def on_current(self, s, e):
-        """Отметить лист, на котором открыт текущий вид."""
-        av = doc.ActiveView
-        hit = 0
-        for sh, coll, text in self.sheets:
-            found = False
-            try:
-                if av is not None and av.Id == sh.Id:
-                    found = True
-                else:
-                    for vpid in sh.GetAllViewports():
-                        vp = doc.GetElement(vpid)
-                        if vp is not None and av is not None and vp.ViewId == av.Id:
-                            found = True
-                            break
-            except Exception:
-                found = False
-            if found:
-                self.sheet_state[L.idv(sh.Id)] = True
-                hit += 1
-        self.build_sheet_list()
-        if not hit:
-            self.status(u'Текущий вид не стоит на листе.', True)
-        self.count_sheets()
+        if not self.current:
+            return
+        if len(self.current) == 1:
+            self.choose_sheet(self.current[0][0])
+            return
+        menu = System.Windows.Controls.ContextMenu()
+        for sh, coll, text in self.current:
+            item = System.Windows.Controls.MenuItem()
+            item.Header = (coll or u'(без коллекции)') + u' · ' + text
+            item.Click += self.guard(lambda sender, event, sheet=sh: self.choose_sheet(sheet))
+            menu.Items.Add(item)
+        menu.PlacementTarget = self.bCur
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+        menu.IsOpen = True
 
     # ------------------------------------------------------------- режимы
     def sec_mode(self):
@@ -2002,6 +2106,11 @@ class Win(forms.WPFWindow):
         if i < 0 or i >= len(LAYOUT_KEYS):
             return u'stack'
         return LAYOUT_KEYS[i]
+
+    def select_text_type(self, name):
+        if name not in self.text_names:
+            name = self.new_text_type
+        self.cbText.SelectedIndex = self.text_names.index(name) if name in self.text_names else -1
 
     def text_type_name(self):
         i = self.cbText.SelectedIndex
@@ -2028,9 +2137,9 @@ class Win(forms.WPFWindow):
 
     def options(self):
         try:
-            scale = int(float((self.tbScale.Text or u'50').replace(u',', u'.')))
+            scale = int(float((self.tbScale.Text or u'100').replace(u',', u'.')))
         except Exception:
-            scale = 50
+            scale = 100
         scale = max(1, min(5000, scale))
         i = self.cbColl.SelectedIndex
         words = [w.strip() for w in (self.tbSec.Text or u'').replace(u',', u';').split(u';') if w.strip()]
@@ -2044,8 +2153,11 @@ class Win(forms.WPFWindow):
                     text_type=self.text_type_name(), title=self.legend_title(),
                     show_title=bool(self.ckTitle.IsChecked),
                     title_raw=(self.tbTitle.Text or u'').strip(),
-                    colors=bool(self.ckColors.IsChecked), swatch=SWATCHES[max(0, self.cbSwatch.SelectedIndex)],
-                    sys=bool(self.ckSys.IsChecked), cnt=bool(self.ckCnt.IsChecked), merge=bool(self.ckMerge.IsChecked),
+                    colors=self.cbSwatch.SelectedIndex < len(SWATCHES),
+                    swatch=SWATCHES[self.cbSwatch.SelectedIndex] if 0 <= self.cbSwatch.SelectedIndex < len(SWATCHES) else 'square',
+                    row_grouping=ROW_GROUPS[max(0, self.cbRows.SelectedIndex)],
+                    group_sizes=self.cbRows.SelectedIndex in (0, 1), merge=self.cbRows.SelectedIndex == 2,
+                    sys=bool(self.ckSys.IsChecked), cnt=bool(self.ckCnt.IsChecked),
                     grid=bool(self.ckGrid.IsChecked), head=bool(self.ckHead.IsChecked), open=bool(self.ckOpen.IsChecked),
                     coll=(self.colls[i - 1] if i > 0 else None),
                     w_desc=self.num(self.tbWDesc, 90), w_mark=self.num(self.tbWMark, 30),
@@ -2072,11 +2184,11 @@ class Win(forms.WPFWindow):
                     user_order=True)
 
     def sheet_keys(self):
-        """Ключи отмеченных листов («номер|имя») — сохраняются в настройках."""
+        """Номер и название могут совпадать у листов разных коллекций."""
         out = []
         for sh in self.picked_sheets():
             try:
-                out.append(u'%s|%s' % ((sh.SheetNumber or u'').strip(), sh.Name or u''))
+                out.append(sheet_key(sh))
             except Exception:
                 pass
         return out
@@ -2208,7 +2320,7 @@ class Win(forms.WPFWindow):
         out = []
         for r in self.ordered_rows():
             try:
-                out.append(L.row_key(self.shown[int(r[u'_i'])]))
+                out.extend(self.keys_for(r))
             except Exception:
                 pass
         return out
@@ -2552,8 +2664,11 @@ class Win(forms.WPFWindow):
         value = unicode(dr[u'Примечание'])
         return value if value != self.auto_notes.get(int(dr[u'_i'])) else None
 
+    def on_row_options(self, sender, event):
+        if self.scanned is not None and not self._busy:
+            self.fill_table()
+
     def fill_table(self):
-        self.cbSwatch.IsEnabled = bool(self.ckColors.IsChecked)
         if not self.rows:
             return
         o = self.options()
@@ -2565,7 +2680,15 @@ class Win(forms.WPFWindow):
                 for state in self.row_state():
                     self.edits[state['key']] = state
             self.auto_notes = {}
-            rows = L.merge_same(self.rows) if o['merge'] else list(self.rows)
+            # Не возвращать исключённый тип в количество и системы группы.
+            excluded = set()
+            if o['group_sizes']:
+                for item in self.rows:
+                    k = L.row_key(item)
+                    state = self.edits.get(k) or self.row_ovr.get(k)
+                    if state and not state.get('on', True):
+                        excluded.add(k)
+            rows = L.legend_rows(self.rows, o, excluded)
             if o['colors']:
                 rows.extend(self.colors)
             rows = L.apply_order(rows, self.saved_order)      # порядок инженера — он и есть порядок легенды
@@ -2848,6 +2971,9 @@ class Win(forms.WPFWindow):
                 data = data[:o['maxrows']]
                 self.status(u'Взято первые %d строк из отмеченных.' % len(data))
         if any(not r.get('rgb') or o['swatch'] == 'model' for r in data) and L.find_seed(doc) is None:
+            if o['swatch'] == 'model' and any(r.get('rgb') for r in data):
+                self.status(u'Добавьте один компонент в любую легенду Revit или выберите квадрат либо круг для цветов систем.', True)
+                return
             if not forms.alert(u'В проекте нет ни одного компонента легенды — Revit API не умеет создавать его с нуля, '
                                u'только копировать.\n\nПоложи в любую легенду один компонент (Аннотации → Компонент → '
                                u'Компонент легенды) и запусти снова — или продолжи: будет таблица без обозначений.',
@@ -2953,9 +3079,9 @@ def options_from_cfg(c):
         proj = 3
     words = [w.strip() for w in (c.get('secwords') or u'').replace(u',', u';').split(u';') if w.strip()]
     try:
-        scale = max(1, min(5000, int(float(c.get('scale', 50) or 50))))
+        scale = max(1, min(5000, int(float(c.get('scale', 100) or 100))))
     except Exception:
-        scale = 50
+        scale = 100
     try:
         maxrows = max(0, int(float(c.get('maxrows', 0) or 0)))
     except Exception:
@@ -2981,7 +3107,7 @@ def options_from_cfg(c):
                 title=(c.get('title') or u'').strip() if c.get('show_title') else u'',
                 show_title=bool(c.get('show_title', False)),
                 sys=bool(c.get('sys', True)), cnt=bool(c.get('cnt', False)),
-                merge=bool(c.get('merge', False)), grid=bool(c.get('grid', False)),
+                merge=row_grouping(c) == 'name', grid=bool(c.get('grid', False)),
                 head=bool(c.get('head', True)), open=bool(c.get('open', True)),
                 coll=c.get('coll'), w_desc=w_desc, w_mark=w_mark, maxrows=maxrows,
                 w_graf=w_graf, gfx_border=bool(c.get('gfx_border', False)),
@@ -2993,6 +3119,7 @@ def options_from_cfg(c):
                 sheets=list(c.get('sheets') or []), order=list(c.get('order') or []),
                 views_off=list(c.get('views_off') or []),
                 colors=bool(c.get('colors', True)), swatch=c.get('swatch', 'square'),
+                row_grouping=row_grouping(c), group_sizes=row_grouping(c) in ('series', 'width'),
                 projection_titles=bool(c.get('projection_titles', False)),
                 gfx_sep=bool(c.get('gfx_sep', False)),
                 head_rule=bool(c.get('head_rule', False)),
@@ -3000,21 +3127,15 @@ def options_from_cfg(c):
                 user_order=True)
 
 
-def sheets_by_keys(keys):
-    """Листы по сохранённым ключам «номер|имя»."""
+def sheets_by_keys(keys, collection=None):
+    """Листы по сохранённым идентификаторам или старым ключам."""
     want = set(keys or [])
     if not want:
         return []
     out = []
-    for sh in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet):
-        try:
-            if sh.IsPlaceholder:
-                continue
-            k = u'%s|%s' % ((sh.SheetNumber or u'').strip(), sh.Name or u'')
-            if k in want:
-                out.append(sh)
-        except Exception:
-            pass
+    for sh, coll, text in sheet_items():
+        if sheet_matches(sh, want, collection is None or coll == collection):
+            out.append(sh)
     return out
 
 
@@ -3085,7 +3206,7 @@ def run_shift():
     False — сохранённых листов нет, надо открыть окно как обычно.
     """
     c = cfg_load()
-    sheets = sheets_by_keys(c.get('sheets'))
+    sheets = sheets_by_keys(c.get('sheets'), c.get('coll'))
     if not sheets:
         return False
     o = options_from_cfg(c)
@@ -3108,8 +3229,7 @@ def run_shift():
     except Exception as ex:
         forms.alert(u'Не удалось прочитать листы: %s' % ex, title=TITLE)
         return True
-    if o.get('merge'):
-        rows = L.merge_same(rows)
+    rows = L.legend_rows(rows, o)
     off = set(o.get('views_off') or [])
     data = []
     for r in rows:

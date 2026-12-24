@@ -35,4 +35,11 @@ $scene = [LegendProjection]::new()
 $scene.Edge(0,0,0, 1,0,0)
 $scene.Face(-5,-5,1, 5,-5,1, 0,5,1)
 Assert-LegendSegments ($scene.Visible(-3)) @()
+# The shared edge of two facets on a curved face appears only at the silhouette.
+$scene = [LegendProjection]::new()
+$scene.CurvedFace(0,0,1, 1,0,1, 0,1,0)
+$scene.CurvedFace(1,0,1, 0,0,1, 0,1,2)
+Assert-LegendSegments ($scene.Visible(-8)) @(0,0,1,0)
+Assert-LegendSegments ($scene.Visible(-7)) @()
+Assert-LegendSegments ($scene.Visible(-8)) @(0,0,1,0)
 Write-Output 'Legend hidden lines OK'

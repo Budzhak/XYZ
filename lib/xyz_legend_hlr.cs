@@ -6,10 +6,16 @@ using System.Collections.Generic;
 
 public sealed class LegendProjection
 {
-    struct Point
+    struct Point : IEquatable<Point>
     {
         public double X, Y, Z;
         public Point(double x, double y, double z) { X = x; Y = y; Z = z; }
+        public bool Equals(Point p) { return X == p.X && Y == p.Y && Z == p.Z; }
+        public override bool Equals(object obj) { return obj is Point && Equals((Point)obj); }
+        public override int GetHashCode()
+        {
+            unchecked { return ((X.GetHashCode()*397) ^ Y.GetHashCode())*397 ^ Z.GetHashCode(); }
+        }
         public Point Project(int view)
         {
             switch (view)
@@ -73,6 +79,7 @@ public sealed class LegendProjection
 
     readonly List<Point> edges = new List<Point>();
     readonly List<Point> faces = new List<Point>();
+    readonly List<int> curved = new List<int>();
 
     public void Edge(double x,double y,double z, double a,double b,double c)
     {
@@ -82,6 +89,32 @@ public sealed class LegendProjection
     public void Face(double x,double y,double z, double a,double b,double c, double d,double e,double f)
     {
         faces.Add(new Point(x,y,z)); faces.Add(new Point(a,b,c)); faces.Add(new Point(d,e,f));
+    }
+
+    public void CurvedFace(double x,double y,double z, double a,double b,double c, double d,double e,double f)
+    {
+        curved.Add(faces.Count);
+        Face(x,y,z,a,b,c,d,e,f);
+    }
+
+    // A round housing has no explicit Revit edges along its apparent sides.
+    // Keep only mesh edges where the two adjacent facets face opposite ways.
+    static void Contour(Dictionary<Tuple<Point,Point>,bool> sides,
+                        List<Point> lines, Point a, Point b, bool front)
+    {
+        if (a.X > b.X || (a.X == b.X && (a.Y > b.Y || (a.Y == b.Y && a.Z > b.Z))))
+        {
+            var tmp = a; a = b; b = tmp;
+        }
+        var key = Tuple.Create(a,b);
+        bool other;
+        if (!sides.TryGetValue(key, out other))
+            sides[key] = front;
+        else if (front != other)
+        {
+            lines.Add(a);
+            lines.Add(b);
+        }
     }
 
     struct Interval : IComparable<Interval>
@@ -99,6 +132,22 @@ public sealed class LegendProjection
 
     public double[] Visible(int view)
     {
+        var lines = edges;
+        if (curved.Count > 0)
+        {
+            lines = new List<Point>(edges);
+            var sides = new Dictionary<Tuple<Point,Point>,bool>();
+            foreach (int i in curved)
+            {
+                var a = faces[i]; var b = faces[i+1]; var c = faces[i+2];
+                var p = a.Project(view);
+                double area = Point.Cross(b.Project(view)-p, c.Project(view)-p);
+                if (Math.Abs(area) <= 1e-12) continue;
+                Contour(sides, lines, a,b,area>0);
+                Contour(sides, lines, b,c,area>0);
+                Contour(sides, lines, c,a,area>0);
+            }
+        }
         var projected = new List<Triangle>();
         for (int i=0; i<faces.Count; i+=3)
         {
@@ -127,9 +176,9 @@ public sealed class LegendProjection
         var seen=new int[projected.Count];
         var result=new List<double>();
         var spans=new List<Interval>();
-        for (int i=0; i<edges.Count; i+=2)
+        for (int i=0; i<lines.Count; i+=2)
         {
-            Point p=edges[i].Project(view), q=edges[i+1].Project(view), delta=q-p;
+            Point p=lines[i].Project(view), q=lines[i+1].Project(view), delta=q-p;
             if (Math.Abs(delta.X)+Math.Abs(delta.Y)<1e-7) continue;
             double left=Math.Min(p.X,q.X), right=Math.Max(p.X,q.X);
             double bottom=Math.Min(p.Y,q.Y), top=Math.Max(p.Y,q.Y), far=Math.Min(p.Z,q.Z);
