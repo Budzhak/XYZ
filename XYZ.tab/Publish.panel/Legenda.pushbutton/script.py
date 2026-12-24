@@ -2,14 +2,9 @@
 """Легенда обозначений: что видно на видах выбранных листов → ведомость условных обозначений в легенде.
 
 Сценарий работы — два шага, всё в одном окне:
-1. «1. Сканировать листы» — читает виды отмеченных листов (планы, разрезы, 3D) и заполняет
-   единую таблицу строк «категория · семейство · тип». Модель не меняется.
-2. «2. Создать легенду» — одна транзакция: легенда «db_Легенда_Обозначений_…» с компонентами
-   легенды, текстами и рамкой; легенда открывается в Revit активным видом. Отмена — Ctrl+Z.
-
-
-Таблица одна: порядок строк (кнопки ↑/↓) — это и есть порядок в итоговой легенде; там же правятся
-марка, описание, примечание, количество, листы и набор проекций.
+1. «Сканировать листы» — читает виды отмеченных листов (планы, разрезы, 3D) и заполняет
+   предпросмотр без записи в проект. Строки редактируются прямо в предпросмотре.
+2. «Создать легенду» — сборка по тем же настройкам и строкам в одной транзакции.
 
 Разделы (Вентиляция / Кондиционирование) — не обязательны: комбо «Разделы» переключает режим
 (без разделов / по ключевым словам / как ведомость Revit). Стиль текста, начертание и кегль —
@@ -28,6 +23,9 @@ import xyz_forms as forms
 
 sys.modules.pop('xyz_legend', None)
 import xyz_legend as L
+sys.modules.pop('xyz_legend_preview', None)
+import xyz_legend_preview as P
+from System.Windows import Visibility
 
 try:
     import xyz_settings as S
@@ -39,13 +37,14 @@ clr.AddReference('System.Data')
 import System
 from System.Data import DataTable
 from System.Windows import Thickness, HorizontalAlignment
-from System.Windows.Controls import CheckBox, ComboBoxItem, Button, DataGridLength
+from System.Windows.Controls import Canvas, CheckBox, ComboBoxItem, Button, DataGridLength
 from System.Windows import RoutedEventHandler
 
 doc = revit.doc
 uidoc = revit.uidoc
 TITLE = u'Легенда обозначений'
 KEY = 'legend'
+SWATCHES = ('square', 'circle', 'model')
 
 # --- оценка времени сборки (06.12.2026) ---------------------------------
 # Замер инженера: 49 строк / 4 проекции → 196 компонентов → сборка 171 с.
@@ -73,7 +72,7 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
    <ColumnDefinition Width="*" MinWidth="600"/>
   </Grid.ColumnDefinitions>
 
-  <!-- 1. Что собирать — диспетчер на всю высоту окна -->
+  <!-- Что собирать — диспетчер на всю высоту окна -->
   <Border Grid.Column="0" BorderBrush="#DDE3DE" BorderThickness="1" CornerRadius="4" Padding="8">
    <Grid>
     <Grid.RowDefinitions>
@@ -81,7 +80,7 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
      <RowDefinition Height="Auto"/>
      <RowDefinition Height="*" MinHeight="120"/><RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
-    <TextBlock Grid.Row="0" Text="1. Что собирать" FontWeight="SemiBold" Margin="0,0,0,8"/>
+    <TextBlock Grid.Row="0" Text="Что собирать" FontWeight="SemiBold" Margin="0,0,0,8"/>
     <ComboBox x:Name="cbColl" Grid.Row="1" MinHeight="26" Margin="0,0,0,6"/>
     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,6">
      <Button x:Name="bCur" Content="Текущий" MinWidth="68" Margin="0,0,4,0"/>
@@ -117,127 +116,174 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
     <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
    </Grid.RowDefinitions>
 
-   <!-- 2. Как выглядит легенда, 3. Текст и название — одним блоком, без растянутого окна -->
-   <Border Grid.Row="0" BorderBrush="#DDE3DE" BorderThickness="1" CornerRadius="4" Padding="8">
-    <ScrollViewer x:Name="scTop" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                  Padding="0,0,6,0">
-    <StackPanel>
-     <TextBlock Text="2. Как выглядит легенда" FontWeight="SemiBold" Margin="0,0,0,8"/>
-     <Grid>
+   <ScrollViewer x:Name="scTop" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <TabControl SelectedIndex="1" BorderBrush="#CDDAD0">
+     <TabItem Header="Структура и проекции" Padding="12,6">
+     <Grid Margin="10,8">
       <Grid.ColumnDefinitions>
        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <StackPanel Grid.Column="0" Margin="0,0,16,0">
-       <TextBlock Text="СТРУКТУРА" FontSize="10" Foreground="#7A847C" Margin="0,0,0,4"/>
+      <StackPanel Margin="0,0,16,0">
        <TextBlock Text="Разделы" FontSize="11" Foreground="#7A847C"/><ComboBox x:Name="cbSecMode" MinHeight="24" Margin="0,0,0,6"/>
        <TextBlock Text="Расположение разделов" FontSize="11" Foreground="#7A847C"/><ComboBox x:Name="cbLayout" MinHeight="24" Margin="0,0,0,6"/>
        <TextBlock Text="Группировать по" FontSize="11" Foreground="#7A847C"/><ComboBox x:Name="cbGroup" MinHeight="24" Margin="0,0,0,6"/>
        <TextBlock Text="Слова раздела (через ;)" FontSize="11" Foreground="#7A847C"/><TextBox x:Name="tbSec" MinHeight="24"/>
       </StackPanel>
       <StackPanel Grid.Column="1" Margin="0,0,16,0">
-       <TextBlock Text="СТРОКА И ГРАФИКА" FontSize="10" Foreground="#7A847C" Margin="0,0,0,4"/>
+
        <TextBlock Text="Проекции в строке" FontSize="11" Foreground="#7A847C"/><ComboBox x:Name="cbProj" MinHeight="24" Margin="0,0,0,6"/>
-       <TextBlock Text="Детализация" FontSize="11" Foreground="#7A847C"/><ComboBox x:Name="cbDetail" MinHeight="24" Margin="0,0,0,6"/>
+       <Grid Margin="0,0,0,6">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,8,0">
+         <TextBlock Text="Детализация" FontSize="11" Foreground="#7A847C"/>
+         <ComboBox x:Name="cbDetail" MinHeight="24"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1">
+         <TextBlock Text="Визуальный стиль" FontSize="11" Foreground="#7A847C"/>
+         <ComboBox x:Name="cbVisual" MinHeight="24" ToolTip="Стиль всех проекций в предпросмотре и на виде легенды.">
+          <ComboBoxItem Content="Скрытая линия"/>
+          <ComboBoxItem Content="Каркас"/>
+         </ComboBox>
+        </StackPanel>
+       </Grid>
        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
         <TextBlock Text="Масштаб 1 :" FontSize="11" Foreground="#7A847C" VerticalAlignment="Center" Margin="0,0,6,0"/>
         <TextBox x:Name="tbScale" Width="54" MinHeight="24"/>
         <ComboBox x:Name="cbScale" Width="84" MinHeight="24" Margin="4,0,0,0"/>
        </StackPanel>
-       <TextBlock Text="Ширина описания, мм" FontSize="11" Foreground="#7A847C"/><TextBox x:Name="tbWDesc" Width="60" MinHeight="24" Margin="0,0,0,6"/>
-       <TextBlock Text="Ширина марки, мм" FontSize="11" Foreground="#7A847C"/><TextBox x:Name="tbWMark" Width="60" MinHeight="24" Margin="0,0,0,6"/>
-       <TextBlock Text="Ширина графа, мм" FontSize="11" Foreground="#7A847C"/><TextBox x:Name="tbWGraf" Width="60" MinHeight="24" Margin="0,0,0,6"
-                 ToolTip="Ширина колонки графики в легенде. Компонент шире — колонка расширяется под него"/>
-       <StackPanel Orientation="Horizontal">
-        <TextBlock Text="Граница графа, мм" FontSize="11" Foreground="#7A847C" VerticalAlignment="Center" Margin="0,0,6,0"/>
-        <CheckBox x:Name="ckGfxBorder" Content="с границей" VerticalAlignment="Center" Margin="0,0,6,0"/>
-        <TextBox x:Name="tbBorderW" Width="48" MinHeight="24" ToolTip="Толщина рамки вокруг графы в легенде, мм"/>
-       </StackPanel>
+       <CheckBox x:Name="ckMerge" Content="Объединять одинаковые названия" Margin="0,6,0,0"/>
       </StackPanel>
       <StackPanel Grid.Column="2">
-       <TextBlock Text="ОФОРМЛЕНИЕ И ПРИМЕЧАНИЕ" FontSize="10" Foreground="#7A847C" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckHead" Content="шапка таблицы" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckGrid" Content="рамка таблицы" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckBr" Content="скобки однотипных" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckSys" Content="примечание: системы" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckCnt" Content="примечание: количество" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckMerge" Content="сливать одинаковые наименования" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckOpen" Content="открыть легенду после сборки" Margin="0,0,0,4"/>
-       <CheckBox x:Name="ckFields" Content="в таблице показывать поля" Margin="0,0,0,4"
-                 ToolTip="Показывать в таблице графы-поля (категория, семейство, тип)"/>
-       <TextBlock Text="ГРАНИЦЫ ТАБЛИЦЫ" FontSize="10" Foreground="#7A847C" Margin="0,4,0,2"/>
-       <CheckBox x:Name="ckFrame" Content="Внешняя рамка" Margin="0,0,0,4" IsChecked="True"
-                 ToolTip="Внешняя рамка таблицы: верх, низ и боковые линии"/>
-       <CheckBox x:Name="ckHLines" Content="Горизонтальные линии" Margin="0,0,0,4" IsChecked="True"
-                 ToolTip="Внутренние горизонтали: границы между строками таблицы"/>
-       <CheckBox x:Name="ckVLines" Content="Вертикальные линии" Margin="0,0,0,4" IsChecked="True"
-                 ToolTip="Внутренние вертикали: границы колонок (графика, описание, вид)"/>
-       <TextBlock Text="ГРАФИКА И ТЕКСТ" FontSize="10" Foreground="#7A847C" Margin="0,4,0,2"/>
-       <CheckBox x:Name="ckGfxSep" Content="Разделители между видами" Margin="0,0,0,4"
-                 ToolTip="Разделители между графическими видами внутри графы"/>
-       <CheckBox x:Name="ckHeadRule" Content="Отчеркнуть наименования граф" Margin="0,0,0,4"
-                 ToolTip="Отчеркнуть наименования графических видов"/>
-       <StackPanel Orientation="Horizontal">
-        <TextBlock Text="Отступ текста в графах, мм" FontSize="11" Foreground="#7A847C" VerticalAlignment="Center" Margin="0,0,6,0"/>
-        <TextBox x:Name="tbPadText" Width="54" MinHeight="24"/>
-       </StackPanel>
+       <TextBlock Text="Ширина на листе, мм" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <DockPanel Margin="0,0,0,6"><TextBox DockPanel.Dock="Right" x:Name="tbWDesc" Width="68"/><TextBlock VerticalAlignment="Center" Text="Описание"/></DockPanel>
+       <DockPanel Margin="0,0,0,6"><TextBox DockPanel.Dock="Right" x:Name="tbWMark" Width="68"/><TextBlock VerticalAlignment="Center" Text="Марка"/></DockPanel>
+       <DockPanel Margin="0,0,0,6"><TextBox DockPanel.Dock="Right" x:Name="tbWGraf" Width="68"/><TextBlock VerticalAlignment="Center" Text="Проекция, мин."/></DockPanel>
+       <DockPanel><TextBox DockPanel.Dock="Right" x:Name="tbPadText" Width="68"/><TextBlock VerticalAlignment="Center" Text="Отступ текста"/></DockPanel>
       </StackPanel>
      </Grid>
-     <Border Height="1" Background="#E7ECE7" Margin="0,10,0,8"/>
-     <Grid>
+     </TabItem>
+     <TabItem Header="Оформление и примечание" Padding="12,6">
+     <Grid Margin="10,8">
       <Grid.ColumnDefinitions>
-       <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="0" Text="3. Текст и название" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0"/>
-      <StackPanel Grid.Column="1" Margin="0,0,14,0">
-       <TextBlock Text="Тип текста (из проекта)" FontSize="11" Foreground="#7A847C"/>
-       <ComboBox x:Name="cbText" MinHeight="24" Width="250"/>
+      <StackPanel><TextBlock FontWeight="SemiBold" Foreground="#244936" Text="Таблица" Margin="0,0,0,7"/>
+       <CheckBox x:Name="ckGrid" Content="Границы таблицы" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckFrame" Content="Внешняя рамка" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckHLines" Content="Горизонтальные линии" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckVLines" Content="Вертикальные линии" Margin="0,0,0,6"/>
       </StackPanel>
-      <StackPanel Grid.Column="2" Margin="0,0,14,0">
-       <TextBlock Text="Заголовок легенды" FontSize="11" Foreground="#7A847C"/>
-       <CheckBox x:Name="ckTitle" Content="Заголовок над таблицей" Margin="0,2,0,2"
-                 ToolTip="Заголовок над таблицей легенды. По умолчанию выключено — таблица начинается с шапки"/>
-       <TextBox x:Name="tbTitle" MinHeight="24" Width="230"/>
+      <StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Foreground="#244936" Text="Графика" Margin="0,0,0,7"/>
+       <CheckBox x:Name="ckHead" Content="Шапка таблицы" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckProjectionTitles" Content="Заголовки проекций" Margin="0,0,0,6"
+                 ToolTip="Подписать графы отдельно по направлениям вместо общей надписи «Графический вид»"/>
+       <CheckBox x:Name="ckHeadRule" Content="Линия под шапкой" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckGfxSep" Content="Разделители проекций" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckGfxBorder" Content="Рамка каждой проекции" Margin="0,0,0,6"/>
       </StackPanel>
-      <StackPanel Grid.Column="3">
-       <TextBlock Text="Имя легенды" FontSize="11" Foreground="#7A847C"/>
-       <TextBox x:Name="tbName" MinHeight="24"/>
+      <StackPanel Grid.Column="2"><TextBlock FontWeight="SemiBold" Foreground="#244936" Text="Подписи и примечания" Margin="0,0,0,7"/>
+       <CheckBox x:Name="ckView" Content="Столбец «Вид»" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckBr" Content="Скобки однотипных" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckSys" Content="Системы" Margin="0,0,0,6"/>
+       <CheckBox x:Name="ckCnt" Content="Количество" Margin="0,0,0,6"/>
+       <DockPanel LastChildFill="True">
+       <CheckBox x:Name="ckColors" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" Content="Цвета систем" ToolTip="Образцы воздуховодов и труб для систем, найденных на видах. Цвет линии задан типом системы. Марку и описание можно менять в составе строк."/>
+       <ComboBox x:Name="cbSwatch" MinHeight="24" ToolTip="Форма образца цвета системы"/>
+       </DockPanel>
       </StackPanel>
      </Grid>
-     <Grid Margin="0,8,0,0">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <TextBlock Grid.Column="0" Text="Доработка легенды:" VerticalAlignment="Center" Margin="0,0,10,0"/>
-      <ComboBox Grid.Column="1" x:Name="cbLegend" MinHeight="26"
-                ToolTip="Легенды проекта, созданные этим скриптом. Выбрал — сборка перерисует её на месте"/>
-     </Grid>
-     <TextBlock FontSize="11" Foreground="#7A847C" TextWrapping="Wrap" Margin="0,6,0,0"
-                Text="Масштаб — на всю легенду сразу. Начертание, курсив и кегль — штатным «Тип текстового примечания» Revit."/>
-    </StackPanel>
-    </ScrollViewer>
-   </Border>
+     </TabItem>
+     <TabItem Header="Текст и название" Padding="12,6">
+      <StackPanel Margin="10,8">
+       <TextBlock Text="Доработка существующей легенды" Margin="0,0,0,4"/>
+       <ComboBox x:Name="cbLegend" MinHeight="26" ToolTip="При доработке выбранный вид будет обновлён на месте"/>
+       <Grid Margin="0,10,0,10">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,12,0"><TextBlock Text="Тип текста из проекта" Height="24"/><ComboBox x:Name="cbText" MinHeight="26"/></StackPanel>
+        <StackPanel Grid.Column="1" Margin="0,0,12,0"><CheckBox x:Name="ckTitle" Content="Заголовок над таблицей" Height="24"/><TextBox x:Name="tbTitle" MinHeight="26"/></StackPanel>
+        <StackPanel Grid.Column="2"><TextBlock Text="Имя легенды" Height="24"/><TextBox x:Name="tbName" MinHeight="26"/></StackPanel>
+       </Grid>
+       <CheckBox x:Name="ckOpen" Content="Открыть легенду после создания"/>
+      </StackPanel>
+     </TabItem>
+    </TabControl>
+   </ScrollViewer>
    <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                  Background="Transparent" ResizeBehavior="PreviousAndNext" ResizeDirection="Rows"/>
 
-   <!-- 4. Строки легенды: порядок ↑↓, поля -->
-   <Grid Grid.Row="2">
-    <Grid.ColumnDefinitions>
-     <ColumnDefinition Width="*" MinWidth="300"/>
-    </Grid.ColumnDefinitions>
-    <Border Grid.Column="0" BorderBrush="#DDE3DE" BorderThickness="1" CornerRadius="4" Padding="6">
+   <Grid x:Name="workspace" Grid.Row="2" Background="#F4F7F5">
+    <Grid.RowDefinitions>
+     <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="6,3,6,5">
+       <Button DockPanel.Dock="Left" x:Name="bRows" Content="Все строки ▾" Margin="0,0,8,0" ToolTip="Список строк, категории, виды и исключённые позиции"/>
+       <Button DockPanel.Dock="Left" x:Name="bUndoHide" Content="Вернуть" Visibility="Collapsed" Margin="0,0,8,0" ToolTip="Вернуть последние исключённые строки"/>
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="bJump" Content="К цветам" Visibility="Collapsed" Margin="0,0,10,0" ToolTip="Перейти к образцам систем или вернуться к началу таблицы"/>
+        <Button x:Name="bLess" Content="−" Width="38" ToolTip="Уменьшить"/>
+        <Button x:Name="bFit" Content="По ширине" MinWidth="94" Margin="4,0" ToolTip="Уместить по ширине"/>
+        <Button x:Name="bMore" Content="+" Width="38" ToolTip="Увеличить"/>
+       </StackPanel>
+       <ComboBox x:Name="cbPage" Width="130" Margin="0,0,8,0" Visibility="Collapsed"/>
+       <TextBlock x:Name="tPicked" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,12,0"
+                  Foreground="#0064AE" FontWeight="SemiBold"/>
+       <TextBlock x:Name="tPaper" ToolTip="Очертания построены по доступной геометрии. Скрытые линии и переносы текста в Revit могут отличаться." VerticalAlignment="Center" Foreground="#365242" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+      </DockPanel>
+      <Grid Grid.Row="1" x:Name="stage" Background="#E5EBE7" ClipToBounds="True">
+       <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <ScrollViewer x:Name="paperScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
+        <Grid x:Name="paperHost" HorizontalAlignment="Center" VerticalAlignment="Top" Background="Transparent">
+         <Image x:Name="paper" Stretch="Fill" Margin="10"/>
+         <Canvas x:Name="marks" IsHitTestVisible="False" ClipToBounds="True"/>
+        </Grid>
+       </ScrollViewer>
+       <TextBlock x:Name="tEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center"
+          FontSize="15" Foreground="#415B4E" TextWrapping="Wrap" Margin="18" Text="Выберите листы и нажмите «Сканировать листы»"/>
+       <Border x:Name="rowTools" VerticalAlignment="Top" HorizontalAlignment="Center" Visibility="Collapsed"
+               Background="White" BorderBrush="#599AC7" BorderThickness="1" CornerRadius="7" Padding="10,6">
+        <ScrollViewer x:Name="toolScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+         <StackPanel>
+          <DockPanel>
+           <Button DockPanel.Dock="Right" x:Name="bDeselect" Content="×" ToolTip="Снять выделение (Esc)" Width="28" Padding="0"/>
+           <Button DockPanel.Dock="Right" x:Name="bExclude" Content="Исключить" Margin="0,0,8,0" Padding="8,1" ToolTip="Убрать выделенные строки из легенды"/>
+           <Button DockPanel.Dock="Right" x:Name="bDown" Content="↓" ToolTip="Ниже в разделе" Width="30" Padding="0" Margin="0,0,6,0"/>
+           <Button DockPanel.Dock="Right" x:Name="bUp" Content="↑" ToolTip="Выше в разделе" Width="30" Padding="0" Margin="0,0,3,0"/>
+           <Button DockPanel.Dock="Right" x:Name="bEdit" Content="Текст" Padding="8,1" Margin="0,0,6,0"/>
+           <TextBlock x:Name="tRow" FontWeight="SemiBold" Foreground="#164A68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+          </DockPanel>
+          <WrapPanel x:Name="checks" Margin="0,6,0,3"/>
+          <TextBlock x:Name="tRowHint" Foreground="#51645E" FontSize="11" TextWrapping="Wrap"/>
+          <Grid x:Name="editLine" Visibility="Collapsed" Margin="0,6,0,2">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="2.6*"/><ColumnDefinition Width="1.6*"/></Grid.ColumnDefinitions>
+           <StackPanel Margin="0,0,5,0"><TextBlock Text="Марка"/><TextBox x:Name="edMark"/></StackPanel>
+           <StackPanel Grid.Column="1" Margin="0,0,5,0"><TextBlock Text="Описание"/><TextBox x:Name="edName"/></StackPanel>
+           <StackPanel Grid.Column="2"><TextBlock Text="Примечание"/><TextBox x:Name="edNote"/></StackPanel>
+          </Grid>
+         </StackPanel>
+        </ScrollViewer>
+       </Border>
+      </Grid>
+    <Border Grid.Row="2" x:Name="rowList" Visibility="Collapsed" BorderBrush="#CDDAD0" Background="White" BorderThickness="1" CornerRadius="4" Padding="6">
+    <Grid>
+     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+     </Grid.RowDefinitions>
+     <ScrollViewer x:Name="rowFilters" VerticalScrollBarVisibility="Auto">
     <Grid>
      <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-      <RowDefinition Height="*" MinHeight="120"/>
+
      </Grid.RowDefinitions>
      <DockPanel Grid.Row="0" Margin="0,0,0,2" LastChildFill="False">
-      <TextBlock DockPanel.Dock="Left" Text="4. Строки легенды: порядок ↑↓, поля" FontWeight="SemiBold" VerticalAlignment="Center"/>
-      <CheckBox x:Name="ckShowAll" DockPanel.Dock="Right" Content="показывать неотмеченные строки" VerticalAlignment="Center" Margin="8,0,0,0"
+      <CheckBox x:Name="ckFields" Content="Категория, семейство и тип" VerticalAlignment="Center"/>
+      <CheckBox x:Name="ckShowAll" DockPanel.Dock="Right" Content="Показать исключённые строки" VerticalAlignment="Center" Margin="8,0,0,0"
                 ToolTip="По умолчанию в таблице только то, что пойдёт в легенду"/>
      </DockPanel>
      <ScrollViewer Grid.Row="2" MaxHeight="40" VerticalScrollBarVisibility="Auto" Margin="0,0,0,4"><WrapPanel x:Name="wpCats"/></ScrollViewer>
      <!-- Виды (названия видов модели): галочка = вид включён в легенду целиком -->
      <DockPanel Grid.Row="3" Margin="0,0,0,4">
-      <TextBlock DockPanel.Dock="Left" Text="Виды (галка = включить в легенду):" FontSize="11" Foreground="#7A847C"
+      <TextBlock DockPanel.Dock="Left" Text="Виды" FontSize="11" Foreground="#7A847C"
                  VerticalAlignment="Center" Margin="0,0,8,0"/>
       <Button DockPanel.Dock="Right" x:Name="bViewsAll" Content="Все виды" MinWidth="82" Margin="8,0,0,0" Padding="6,1"/>
       <Button DockPanel.Dock="Right" x:Name="bViewsNone" Content="Ни одного" MinWidth="86" Margin="8,0,0,0" Padding="6,1"/>
@@ -246,21 +292,28 @@ XAML = u'''<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentat
        <WrapPanel x:Name="wpViews"/>
       </ScrollViewer>
      </DockPanel>
-     <DataGrid x:Name="grid" Grid.Row="4" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+     </Grid>
+     </ScrollViewer>
+     <DataGrid x:Name="grid" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#DDE3DE"
-               Background="White" BorderBrush="#DDE3DE" RowHeaderWidth="0" SelectionUnit="FullRow"/>
+               Background="White" BorderBrush="#DDE3DE" RowHeaderWidth="0" SelectionUnit="FullRow" SelectionMode="Extended">
+      <DataGrid.Resources>
+       <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#CDE9FF"/>
+       <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#063C65"/>
+      </DataGrid.Resources>
+     </DataGrid>
     </Grid>
    </Border>
    </Grid>
    <DockPanel Grid.Row="3" Margin="0,6,0,0" LastChildFill="False">
     
     <Button x:Name="bClose" DockPanel.Dock="Right" Content="Закрыть" MinWidth="90" Margin="8,0,0,0" IsCancel="True"/>
-    <Button x:Name="bApply" DockPanel.Dock="Right" Content="2. Создать легенду" MinWidth="170" Margin="8,0,0,0" IsEnabled="False"/>
+    <Button x:Name="bApply" DockPanel.Dock="Right" Content="Создать легенду" MinWidth="170" Margin="8,0,0,0" IsEnabled="False"/>
     <Button x:Name="bSave" DockPanel.Dock="Right" Content="Сохранить настройки" MinWidth="160" Margin="8,0,0,0" ToolTip="Запомнить настройки выбранной легенды в постоянном хранилище"/>
-    <Button x:Name="bScan" DockPanel.Dock="Right" Content="1. Сканировать листы" MinWidth="170" Margin="8,0,0,0" IsDefault="True"/>
+    <Button x:Name="bScan" DockPanel.Dock="Right" Content="Сканировать листы" MinWidth="170" Margin="8,0,0,0" Background="#2C793B" Foreground="White" FontWeight="SemiBold"/>
    </DockPanel>
    <TextBlock x:Name="tStatus" Grid.Row="4" Margin="0,6,0,0" Foreground="#7A847C" TextWrapping="Wrap"
-              Text="Отметь листы и нажми «1. Сканировать листы». Потом «2. Создать легенду» — легенда появится в проекте, модель можно не сохранять."/>
+              Text="Настройте вид таблицы в предпросмотре. Изменения попадут в проект только после подтверждения."/>
   </Grid>
  </Grid>
 </Window>'''
@@ -282,12 +335,12 @@ MODES = [u'Выбранные листы — одна сводная леген�
 # Разделы — не обязательны: 0 — без разделов (одна плоская легенда),
 # 1 — по ключевым словам, 2 — как ведомость Revit (группировка по признаку).
 SEC_MODES = [u'Без разделов — одна плоская легенда',
-             u'Разделы по ключевым словам (Вентиляция / Кондиционирование)',
-             u'Как ведомость Revit — группировка строк по признаку']
+             u'По ключевым словам',
+             u'По полю, как в ведомости']
 SEC_MODE_KEYS = [u'flat', u'keywords', u'schedule']
 # Расположение разделов: 0 — столбиком (по умолчанию), 1 — рядом, как в эталоне Бересты.
-LAYOUTS = [u'Столбиком — разделы друг под другом',
-           u'Рядом — разделы в одну линию (как в эталоне)']
+LAYOUTS = [u'Друг под другом',
+           u'Рядом по горизонтали']
 LAYOUT_KEYS = [u'stack', u'row']
 # группировка для режима «как ведомость Revit»: (подпись, признак строки)
 GROUP_ITEMS = [(u'Семейство', u'family'), (u'Тип', u'type'), (u'Марка', u'mark'),
@@ -761,6 +814,7 @@ class Win(forms.WPFWindow):
         fit_screen(self)
         self.init_scroll()
         self.cfg = cfg_load()
+        self.colors = []
         self.rows = []          # как собрано (по типам)
         self.shown = []         # как в таблице (после объединения)
         self.info = {}
@@ -771,6 +825,9 @@ class Win(forms.WPFWindow):
         self.name_auto = True
         self.t_collect = 0.0
         self.table = None
+        self.scanned = None
+        self.auto_notes = {}
+        self.edits = {}
         # --- единая таблица: порядок строк ---
         # --- выбор колонок и автоподбор по ширине содержимого (как в Excel) ---
         self._hdrs = []       # рамки заголовков колонок (по порядку колонок)
@@ -816,7 +873,6 @@ class Win(forms.WPFWindow):
             self.cbGroup.Items.Add(lbl)
         for s in SCALES:
             self.cbScale.Items.Add(s)
-        self.merge_done = False
         # листы и коллекции
         self.sheets = sheet_items()
         pre = preselected()
@@ -832,6 +888,8 @@ class Win(forms.WPFWindow):
         for n in colls:
             self.cbColl.Items.Add(n or u'(без коллекции)')
         # --- настройки: общие плагина или сохранённые легенды ---
+        for title in (u'Квадрат', u'Круг', u'Воздуховод / труба'):
+            self.cbSwatch.Items.Add(title)
         self.apply_cfg(self.cfg)
         # --- легенды проекта, созданные этим скриптом ---
         self.legend_items = script_legends(doc)
@@ -855,13 +913,13 @@ class Win(forms.WPFWindow):
         self.cbScale.SelectionChanged += self.guard(self.on_scale)
         self.bScan.Click += self.guard(self.on_scan)
         self.bApply.Click += self.guard(self.on_apply)
+        self.bSave.Visibility = Visibility.Collapsed
         self.bSave.Click += self.guard(self.on_save)
         self.bClose.Click += self.guard(lambda s, e: self.Close())
-        for ck in (self.ckSys, self.ckCnt, self.ckMerge):
+        for ck in (self.ckSys, self.ckCnt, self.ckMerge, self.ckColors):
             ck.Click += self.guard(lambda s, e: self.fill_table())
         # галка «поля» меняет состав колонок таблицы
         self.ckFields.Click += self.guard(lambda s, e: self.build_columns())
-        # параметры графов — только на сборку: в окне они ничего не меняют
         self.ckShowAll.Click += self.guard(self.on_showall)
         # кнопки ↑/↓ в ячейках таблицы — одно событие на всю таблицу
         self.grid.AddHandler(Button.ClickEvent, RoutedEventHandler(self.guard(self.on_row_button)))
@@ -882,6 +940,580 @@ class Win(forms.WPFWindow):
         self.tbName.TextChanged += self.on_name
         self.suggest_name()
         self.on_secmode(None, None)
+        self.init_preview()
+
+    def init_preview(self):
+        from System.Windows.Threading import DispatcherTimer
+        self.selected_key = None
+        self.selection = set()
+        self.anchor = None
+        self.row_boxes = []
+        self.image_size = (0, 0)
+        self.sections = []
+        self.undo_keys = set()
+        self.sync_grid = False
+        self.edit_key = None
+        self.edit_loading = False
+        self._docked = False
+        self.active_boxes = []
+        self.tool_checks = []
+        self.Deactivated += self.restore_tools
+        self.stage.SizeChanged += self.on_stage_size
+        self.workspace.SizeChanged += self.on_workspace_size
+        self.rowTools.SizeChanged += self.position_tools
+        self.paperScroll.ScrollChanged += self.position_tools
+        self.PreviewKeyDown += self.on_pick_key
+        self.PreviewKeyUp += self.on_pick_key
+        self.bRows.Click += self.guard(self.toggle_list)
+        self.bUndoHide.Click += self.guard(self.undo_exclude)
+        self.bDeselect.Click += self.guard(lambda s, e: self.clear_selection())
+        self.bExclude.Click += self.guard(self.exclude)
+        self.bEdit.Click += self.guard(self.toggle_edit)
+        self.bUp.Click += self.guard(lambda s, e: self.move_selected(-1))
+        self.bDown.Click += self.guard(lambda s, e: self.move_selected(1))
+        for name in VIEWCOLS:
+            cb = CheckBox()
+            cb.Tag = name
+            cb.Margin = Thickness(0, 0, 13, 3)
+            cb.Click += self.guard(self.change_projection)
+            self.tool_checks.append(cb)
+            self.checks.Children.Add(cb)
+        for field, column in ((self.edMark, u'Марка'), (self.edName, u'Наименование'), (self.edNote, u'Примечание')):
+            field.Tag = column
+            field.TextChanged += self.guard(self.edit_value)
+        self.grid.SelectionChanged += self.guard(self.on_grid_selection)
+        self.paperHost.MouseLeftButtonDown += self.guard(self.on_paper_click)
+        self.preview_cache = P.Projections(doc)
+        self.preview_zoom = 1.0
+        self.preview_pages = []
+        self.updating_pages = False
+        self.timer = DispatcherTimer()
+        self.timer.Interval = System.TimeSpan.FromMilliseconds(150)
+        self.timer.Tick += self.redraw
+        for ck in (self.ckHead, self.ckGrid, self.ckBr, self.ckFrame, self.ckHLines,
+                   self.ckVLines, self.ckGfxSep, self.ckGfxBorder, self.ckHeadRule, self.ckProjectionTitles,
+                   self.ckView, self.ckTitle):
+            ck.Click += self.queue_preview
+        for cb in (self.cbSecMode, self.cbLayout, self.cbGroup, self.cbProj,
+                   self.cbDetail, self.cbVisual, self.cbText, self.cbPage, self.cbSwatch):
+            cb.SelectionChanged += self.queue_preview
+        for tb in (self.tbSec, self.tbScale, self.tbWDesc, self.tbWMark, self.tbWGraf,
+                   self.tbPadText, self.tbTitle, self.tbMax):
+            tb.TextChanged += self.queue_preview
+        self.tbParam.TextChanged += self.source_changed
+        self.stage.SizeChanged += self.resize_paper
+        self.jump_point = None
+        self.bJump.Click += self.guard(self.jump_colors)
+        self.bLess.Click += self.guard(lambda s, e: self.change_zoom(0.8))
+        self.bMore.Click += self.guard(lambda s, e: self.change_zoom(1.25))
+        self.bFit.Click += self.guard(lambda s, e: self.change_zoom(0))
+        self.queue_preview()
+
+    def on_workspace_size(self, sender=None, event=None):
+        self.rowList.Height = min(320, max(115, self.workspace.ActualHeight * 0.43))
+        self.rowFilters.MaxHeight = self.rowList.Height * 0.43
+
+    def toggle_list(self, sender, event):
+        if self.rowList.Visibility == Visibility.Visible:
+            self.grid.CommitEdit()
+            self.grid.CommitEdit()
+            self.rowList.Visibility = Visibility.Collapsed
+            self.bRows.Content = u'Все строки ▾'
+        else:
+            self.on_workspace_size()
+            self.rowList.Visibility = Visibility.Visible
+            self.bRows.Content = u'Свернуть список ▴'
+            self.defer(self.restore_grid_selection)
+
+    def keys_for(self, dr):
+        r = self.shown[int(dr[u'_i'])]
+        return r.get('_keys') or [L.row_key(r)]
+
+    def remember_row(self, i):
+        row = self.shown[i]
+        self.selected_key = self.anchor = L.row_key(row)
+        self.selection = set(row.get('_keys') or [self.selected_key])
+
+    def on_grid_selection(self, sender, event):
+        if self._busy or self.sync_grid or event.OriginalSource != self.grid:
+            return
+        if self.rowList.Visibility != Visibility.Visible or not self.grid.SelectedItems.Count:
+            return
+        self.selection = set(k for it in self.grid.SelectedItems for k in self.keys_for(it.Row))
+        item = event.AddedItems[0] if event.AddedItems.Count else self.grid.SelectedItem
+        self.selected_key = self.anchor = self.keys_for(item.Row)[0]
+        self.edit_key = None
+        if self.cbPage.Visibility == Visibility.Visible:
+            self.queue_preview()
+        else:
+            self.highlight_row()
+            self.defer(self.reveal_row)
+
+    def restore_grid_selection(self):
+        if self.table is None or self.rowList.Visibility != Visibility.Visible:
+            return
+        grid = self.grid
+        self.sync_grid = True
+        try:
+            grid.SelectedItems.Clear()
+            target = None
+            for item in grid.Items:
+                keys = self.keys_for(item.Row)
+                if self.selection.isdisjoint(keys):
+                    continue
+                grid.SelectedItems.Add(item)
+                if target is None or self.selected_key in keys:
+                    target = item
+            if target is not None:
+                scroll = grid.Template.FindName('DG_ScrollViewer', grid) if grid.Template else None
+                if scroll and scroll.CanContentScroll and scroll.ExtentHeight == grid.Items.Count:
+                    index = grid.Items.IndexOf(target)
+                    if not scroll.VerticalOffset <= index < scroll.VerticalOffset + scroll.ViewportHeight:
+                        scroll.ScrollToVerticalOffset(max(0, index - int(scroll.ViewportHeight / 2)))
+                else:
+                    grid.ScrollIntoView(target)
+        finally:
+            self.sync_grid = False
+
+    def clear_selection(self):
+        self.selection.clear()
+        self.selected_key = self.anchor = self.edit_key = None
+        self.editLine.Visibility = Visibility.Collapsed
+        self.highlight_row()
+        self.restore_grid_selection()
+
+    def restore_tools(self, sender, event):
+        self.rowTools.Opacity = 1.0
+        self.rowTools.IsHitTestVisible = True
+
+    def on_pick_key(self, sender, event):
+        from System.Windows.Input import Key
+        if event.Key == Key.Escape and event.IsDown and self.selection and not self.grid.IsKeyboardFocusWithin:
+            self.clear_selection()
+            event.Handled = True
+        elif event.Key in (Key.LeftCtrl, Key.RightCtrl, Key.LeftShift, Key.RightShift):
+            if event.IsDown and self.editLine.IsKeyboardFocusWithin:
+                return
+            # Позволяем попасть в соседние строки под панелью.
+            self.rowTools.Opacity = 0.0 if event.IsDown else 1.0
+            self.rowTools.IsHitTestVisible = not event.IsDown
+
+    def on_paper_click(self, sender, event):
+        from System.Windows.Input import Keyboard, ModifierKeys
+        if self.paper.Source is None or not self.paper.ActualWidth:
+            return
+        self.grid.CommitEdit()
+        self.grid.CommitEdit()
+        self.paperScroll.Focus()
+        pt = event.GetPosition(self.paper)
+        scale = self.paper.ActualWidth / self.image_size[0]
+        mods = int(Keyboard.Modifiers)
+        self.select_at(pt.X / scale, pt.Y / scale,
+                       bool(mods & int(ModifierKeys.Control)), bool(mods & int(ModifierKeys.Shift)))
+        event.Handled = True
+
+    def select_at(self, px, py, ctrl=False, shift=False):
+        for i, (keys, x, y, width, height) in enumerate(self.row_boxes):
+            if x - 24 <= px < x + width and y <= py < y + height:
+                break
+        else:
+            if not ctrl and not shift:
+                self.clear_selection()
+            return
+        self.selection, self.anchor, self.selected_key = L.select_rows(
+            self.row_boxes, self.selection, self.anchor, i, ctrl, shift)
+        self.editLine.Visibility = Visibility.Collapsed
+        self.edit_key = None
+        self.highlight_row()
+        self.restore_grid_selection()
+
+    def highlight_row(self):
+        from System.Windows.Controls import Border
+        from System.Windows.Media import SolidColorBrush, Color
+        self._docked = False
+        self.marks.Children.Clear()
+        self.active_boxes = []
+        self.tPicked.Text = u''
+        if not self.selection or self.paper.Source is None:
+            self.rowTools.Visibility = Visibility.Collapsed
+            if self.paper.Source is not None:
+                self.tPicked.Text = u'Ctrl · Shift' if self.workspace.ActualWidth < 920 else u'Ctrl — выбор · Shift — диапазон'
+            return
+        scale = self.paper.Width / self.image_size[0]
+        for keys, x, y, width, height in self.row_boxes:
+            if self.selection.isdisjoint(keys):
+                continue
+            left = max(0.0, x * scale - 8)
+            box = Border()
+            box.BorderBrush = SolidColorBrush(Color.FromRgb(0, 120, 212))
+            box.BorderThickness = Thickness(5, 1, 1, 1)
+            box.Background = SolidColorBrush(Color.FromArgb(32, 0, 120, 212))
+            Canvas.SetLeft(box, left + 10)
+            Canvas.SetTop(box, y * scale + 10)
+            box.Width = (x + width) * scale - left
+            box.Height = height * scale
+            self.marks.Children.Add(box)
+            self.active_boxes.append((keys, box))
+        if not self.active_boxes:
+            self.rowTools.Visibility = Visibility.Collapsed
+            self.tPicked.Text = u'Выделение вне легенды'
+            return
+        self.update_tools()
+
+    def selected_rows(self):
+        keys = set(k for group, box in self.active_boxes for k in group)
+        return [dr for dr in self.ordered_rows() if dr[u'Вкл'] and not keys.isdisjoint(self.keys_for(dr))]
+
+    def projectable(self, rows):
+        return [dr for dr in rows if self.cbSwatch.SelectedIndex == 2 or
+                not self.shown[int(dr[u'_i'])].get('rgb')]
+
+    def update_tools(self):
+        rows = self.selected_rows()
+        if not rows:
+            self.rowTools.Visibility = Visibility.Collapsed
+            return
+        one = len(rows) == 1
+        dr = rows[0]
+        self.tPicked.Text = (u'Строка № %s' % dr[u'_n'] if one else u'Выбрано строк · %d' % len(rows))
+        self.tRow.Text = (u'№ %s  ·  %s' % (dr[u'_n'], dr[u'Марка'] or dr[u'Наименование']) if one
+                          else u'Выбрано строк · %d' % len(rows))
+        self.tRow.ToolTip = dr[u'Наименование'] if one else self.tRow.Text
+        self.bEdit.Visibility = Visibility.Visible if one else Visibility.Collapsed
+        key = self.keys_for(dr)[0] if one else None
+        if key != self.edit_key or not one:
+            self.editLine.Visibility = Visibility.Collapsed
+            self.edit_key = None
+        targets = self.projectable(rows)
+        self.checks.Visibility = Visibility.Visible if targets else Visibility.Collapsed
+        for cb in self.tool_checks:
+            count = sum(1 for r in targets if r[cb.Tag])
+            mixed = 0 < count < len(targets)
+            cb.Content = cb.Tag + (u' (часть)' if mixed else u'')
+            cb.IsChecked = bool(count) and not mixed
+            cb.ToolTip = u'Включено у %d из %d. Изменить у всех выбранных элементов.' % (count, len(targets))
+        if not targets:
+            self.tRowHint.Text = u'Для цветовых образцов проекции не нужны.'
+        elif len(targets) < len(rows):
+            self.tRowHint.Text = u'Проекции изменятся только у элементов без цветовых образцов.'
+        else:
+            self.tRowHint.Text = u'Ctrl — добавить или убрать строку    ·    Shift — выделить диапазон'
+        self.rowTools.Visibility = Visibility.Visible
+        self.position_tools()
+
+    def on_stage_size(self, sender, event):
+        self.rowTools.Width = max(100, min(660, self.stage.ActualWidth - 32))
+        self.toolScroll.MaxHeight = max(50, self.stage.ActualHeight * 0.48 - 14)
+        self.position_tools()
+
+    def position_tools(self, sender=None, event=None):
+        from System.Windows.Controls import Grid
+        tool, sc = self.rowTools, self.paperScroll
+        if tool.Visibility == Visibility.Collapsed or not self.active_boxes:
+            return
+        h = tool.ActualHeight
+        if h <= 0 or self.stage.ActualHeight <= 0:
+            return
+        height = self.stage.ActualHeight - 18
+        spans = []
+        for keys, box in self.active_boxes:
+            top = Canvas.GetTop(box) - sc.VerticalOffset
+            bottom = top + box.Height
+            if bottom > 0 and top < height:
+                spans.append((top, bottom))
+        if not spans:
+            tool.Visibility = Visibility.Hidden
+            return
+        if tool.Visibility == Visibility.Hidden:
+            tool.Visibility = Visibility.Visible
+        first = min(p[0] for p in spans)
+        last = max(p[1] for p in spans)
+        # Если группа заполняет экран, выделяем панели отдельную полосу снизу.
+        if Grid.GetRow(tool) == 1 and self._docked:
+            return
+        if first >= h + 8:
+            y = first - h - 6
+        elif height - last >= h + 8:
+            y = last + 6
+        else:
+            y = None
+        target = 1 if y is None else 0
+        self._docked = bool(target)
+        if Grid.GetRow(tool) != target:
+            Grid.SetRow(tool, target)
+        # Сдвиг без повторного измерения высоты панели и без цикла SizeChanged.
+        from System.Windows.Media import TranslateTransform
+        offset = round(y) if y is not None else 0
+        if not isinstance(tool.RenderTransform, TranslateTransform) or tool.RenderTransform.Y != offset:
+            tool.RenderTransform = TranslateTransform(0, offset)
+
+    def reveal_row(self):
+        if not self.active_boxes:
+            return
+        box = next((b for keys, b in self.active_boxes if self.selected_key in keys), self.active_boxes[0][1])
+        sc = self.paperScroll
+        top, left = Canvas.GetTop(box), Canvas.GetLeft(box)
+        if top < sc.VerticalOffset or top + box.Height > sc.VerticalOffset + sc.ViewportHeight:
+            sc.ScrollToVerticalOffset(max(0, top + (box.Height - sc.ViewportHeight) / 2))
+        if left + box.Width <= sc.HorizontalOffset or left >= sc.HorizontalOffset + sc.ViewportWidth:
+            sc.ScrollToHorizontalOffset(max(0, left - 10))
+        self.position_tools()
+
+    def change_projection(self, sender, event):
+        targets = self.projectable(self.selected_rows())
+        col = sender.Tag
+        state = bool(sender.IsChecked)
+        if not state and any(not any(r[c] for c in VIEWCOLS if c != col) for r in targets):
+            self.update_tools()
+            self.tRowHint.Text = u'Оставьте хотя бы одну проекцию. Чтобы убрать строку, нажмите «Исключить».'
+            return
+        self._busy = True
+        try:
+            for dr in targets:
+                dr[col] = state
+        finally:
+            self._busy = False
+        self.update_tools()
+        self.queue_preview()
+
+    def toggle_edit(self, sender, event):
+        rows = self.selected_rows()
+        if len(rows) != 1 or self.editLine.Visibility == Visibility.Visible:
+            self.editLine.Visibility = Visibility.Collapsed
+            self.edit_key = None
+            return
+        dr = rows[0]
+        self.edit_key = self.keys_for(dr)[0]
+        self.edit_loading = True
+        try:
+            for field in (self.edMark, self.edName, self.edNote):
+                field.Text = unicode(dr[field.Tag])
+        finally:
+            self.edit_loading = False
+        self.editLine.Visibility = Visibility.Visible
+        self.edName.Focus()
+
+    def edit_value(self, sender, event):
+        if not self.edit_key or self.edit_loading or self._busy:
+            return
+        for dr in self.selected_rows():
+            if self.edit_key in self.keys_for(dr):
+                dr[sender.Tag] = sender.Text
+                break
+
+    def exclude(self, sender, event):
+        rows = self.selected_rows()
+        if not rows:
+            return
+        self.undo_keys = set(k for dr in rows for k in self.keys_for(dr))
+        self._busy = True
+        try:
+            for dr in rows:
+                dr[u'Вкл'] = False
+        finally:
+            self._busy = False
+        self.clear_selection()
+        self.bUndoHide.Content = u'Вернуть (%d)' % len(rows)
+        self.bUndoHide.Visibility = Visibility.Visible
+        self.finish_row_changes()
+
+    def undo_exclude(self, sender, event):
+        if not self.undo_keys or self.table is None:
+            return
+        self._busy = True
+        try:
+            for dr in self.table.Rows:
+                if not self.undo_keys.isdisjoint(self.keys_for(dr)):
+                    dr[u'Вкл'] = True
+        finally:
+            self._busy = False
+        self.selection = self.undo_keys
+        self.undo_keys = set()
+        self.selected_key = self.anchor = next(iter(self.selection))
+        self.bUndoHide.Visibility = Visibility.Collapsed
+        self.finish_row_changes()
+
+    def finish_row_changes(self):
+        self.renumber()
+        enabled = set(dr[u'Категория'] for dr in self.table.Rows if dr[u'Вкл'])
+        for cb in self.wpCats.Children:
+            cb.IsChecked = cb.Tag in enabled
+        self.defer(self.restore_grid_selection)
+        self.queue_preview()
+
+    def move_selected(self, direction):
+        rows = self.ordered_rows()
+        by_key = dict((key, dr) for dr in rows for key in self.keys_for(dr))
+        self._busy = True
+        try:
+            for section in self.sections:
+                groups = []
+                for keys in section:
+                    unique = dict((int(by_key[k][u'_ord']), by_key[k]) for k in keys if k in by_key)
+                    groups.append([unique[pos] for pos in sorted(unique)])
+                slots = sorted(int(dr[u'_ord']) for group in groups for dr in group)
+                moved = L.move_groups(groups, [not self.selection.isdisjoint(keys) for keys in section], direction)
+                for pos, dr in zip(slots, (dr for group in moved for dr in group)):
+                    dr[u'_ord'] = pos
+        finally:
+            self._busy = False
+        self.saved_order = self.order_keys()
+        self.finish_row_changes()
+
+    def jump_colors(self, s, e):
+        if self.jump_point is None or self.paper.Source is None:
+            return
+        scale = self.paper.Width / self.image_size[0]
+        target = max(0, self.jump_point.Y * scale - 12)
+        sc = self.paperScroll
+        if abs(sc.VerticalOffset - min(target, sc.ScrollableHeight)) < 2 and sc.VerticalOffset > 0:
+            sc.ScrollToHome()
+        else:
+            sc.ScrollToVerticalOffset(target)
+            sc.ScrollToHorizontalOffset(max(0, self.jump_point.X * scale - sc.ViewportWidth / 3))
+
+    def change_zoom(self, factor):
+        self.preview_zoom = max(0.25, min(8.0, self.preview_zoom * factor)) if factor else 1.0
+        self.resize_paper()
+
+    def resize_paper(self, sender=None, event=None):
+        if event is not None and not event.WidthChanged:
+            return
+        iw, ih = self.image_size
+        if self.paper.Source is not None and iw > 0:
+            width = max(100.0, self.stage.ActualWidth - 40) * self.preview_zoom
+            self.paper.Width = width
+            self.paper.Height = width * ih / iw
+            self.highlight_row()
+            if self.selected_key:
+                self.defer(self.reveal_row)
+            self.bFit.Content = u'По ширине' if self.preview_zoom == 1 else u'%d %%' % round(self.preview_zoom * 100)
+
+    def source_key(self):
+        mode = self.cbMode.SelectedIndex
+        sheets = [sh for sh, coll, text in self.coll_sheets()] if mode == 2 else self.picked_sheets()
+        return (mode, self.tbParam.Text.strip(), tuple(L.idv(sh.Id) for sh in sheets))
+
+    def source_changed(self, sender=None, event=None):
+        if self.scanned is not None and self.source_key() != self.scanned:
+            self.reset_scan()
+            self.status(u'Состав листов или параметр изменился. Сканируйте листы заново.')
+
+    def reset_scan(self):
+        self.clear_selection()
+        self.undo_keys.clear()
+        self.bUndoHide.Visibility = Visibility.Collapsed
+        self.scanned = None
+        self.timer.Stop()
+        if self.table is not None:
+            self.saved_order = self.order_keys()
+        self.edits = {}
+        self.table = None
+        self.rows, self.shown, self.colors = [], [], []
+        self.grid.ItemsSource = None
+        self.wpCats.Children.Clear()
+        self.wpViews.Children.Clear()
+        self.view_boxes = []
+        self.preview_pages = []
+        self.cbPage.Items.Clear()
+        self.cbPage.Visibility = Visibility.Collapsed
+        self.empty_paper(u'Выберите листы и нажмите «Сканировать листы»')
+
+    def empty_paper(self, message):
+        self.bJump.Visibility = Visibility.Collapsed
+        self.sections = []
+        self.paper.Source = None
+        self.row_boxes = []
+        self.highlight_row()
+        self.tEmpty.Text = message
+        self.tPaper.Text = u''
+        self.bApply.IsEnabled = False
+
+    def queue_preview(self, sender=None, event=None):
+        if self._busy or self.updating_pages:
+            return
+        if sender == self.cbPage:
+            self.clear_selection()
+        for ck in (self.ckFrame, self.ckHLines, self.ckVLines):
+            ck.IsEnabled = bool(self.ckGrid.IsChecked)
+        self.cbSwatch.IsEnabled = bool(self.ckColors.IsChecked)
+        self.ckHeadRule.IsEnabled = bool(self.ckHead.IsChecked)
+        self.ckProjectionTitles.IsEnabled = bool(self.ckHead.IsChecked)
+        self.tbTitle.IsEnabled = bool(self.ckTitle.IsChecked)
+        self.cbLayout.IsEnabled = self.sec_mode() != u'flat'
+        self.timer.Stop()
+        self.bApply.IsEnabled = False
+        if self.table is not None and self.scanned is not None:
+            self.timer.Start()
+
+    def redraw(self, sender=None, event=None):
+        self.timer.Stop()
+        try:
+            if self.table is None or self.scanned is None:
+                return
+            rows = self.picked_rows(commit=False)
+            options = self.options()
+            pages = {}
+            order = []
+            for row in rows:
+                key = row['sheet'] if options['mode'] == 1 else u''
+                if key not in pages:
+                    order.append(key)
+                    pages[key] = []
+                pages[key].append(row)
+            self.updating_pages = True
+            try:
+                if order != self.preview_pages:
+                    old = self.cbPage.SelectedIndex
+                    key = self.preview_pages[old] if old >= 0 else None
+                    self.cbPage.Items.Clear()
+                    self.preview_pages = order
+                    for num in order:
+                        self.cbPage.Items.Add(u'Лист ' + num)
+                    if order:
+                        self.cbPage.SelectedIndex = order.index(key) if key in order else 0
+                if self.selected_key and len(order) > 1:
+                    for index, key in enumerate(order):
+                        if any(self.selected_key in r['_keys'] for r in pages[key]):
+                            self.cbPage.SelectedIndex = index
+                            break
+                self.cbPage.Visibility = Visibility.Visible if len(order) > 1 else Visibility.Collapsed
+            finally:
+                self.updating_pages = False
+            if not rows:
+                self.empty_paper(u'Нет выбранных строк. Проверьте категории и виды в списке «Все строки».')
+                return
+            data = pages[order[max(0, self.cbPage.SelectedIndex)]]
+            sheet = P.Sheet(self.preview_cache, options, self.text_style())
+            plan = L.plan_sections(data, options)
+            options['plan'] = plan
+            image = L.layout(data, options, options['scale'], preview=sheet)
+            self.image_size = (image.Width, image.Height)
+            self.paper.Source = image
+            self.row_boxes = sheet.row_boxes
+            self.sections = [[r['_keys'] for r in group] for _, group in plan]
+            self.resize_paper()
+            self.tEmpty.Text = u''
+            self.jump_point = sheet.anchors[0] if sheet.anchors else None
+            self.bJump.Visibility = Visibility.Visible if sheet.anchors else Visibility.Collapsed
+            self.tPaper.Text = u'Строк %d   ·   1:%d   ·   %s' % (
+                sum(len(group) for _, group in plan), options['scale'], self.cbVisual.SelectedItem.Content)
+            if sheet.fallback:
+                self.tPaper.Text += u'   ·   В каркасе: %d' % sheet.fallback
+            self.tPaper.ToolTip = (u'Для части проекций нет доступных граней или не удалось рассчитать видимость. '
+                                   u'Стиль готовой легенды задаёт Revit.' if sheet.fallback else None)
+            if sheet.missing:
+                self.tPaper.Text += u'   ·   Без контура %d' % sheet.missing
+            if sheet.partial:
+                self.tPaper.Text += u'   ·   Упрощено %d' % sheet.partial
+            ncolors = sum(1 for r in data if r.get('rgb'))
+            if options['colors']:
+                self.tPaper.Text += u'   ·   Цвета систем %d' % ncolors
+            self.bApply.IsEnabled = True
+        except Exception as ex:
+            self.empty_paper(u'Не удалось построить предпросмотр. %s' % ex)
+            import traceback
+            cfg_log(traceback.format_exc())
 
     # ---------------------------------------------------------------- служебное
     def __getattr__(self, name):
@@ -943,7 +1575,7 @@ class Win(forms.WPFWindow):
         self._fill = False
 
     # место, которое верхний блок настроек обязан оставить нижнему блоку
-    # «4. Строки легенды», кнопкам и строке статуса
+    # «Строки легенды», кнопкам и строке статуса
     RESERVE = 280.0
 
     def init_scroll(self):
@@ -981,6 +1613,7 @@ class Win(forms.WPFWindow):
                 return
 
     def count_sheets(self):
+        self.source_changed()
         self.tSheets.Text = u'отмечено: %d' % len(self.picked_sheets())
         self.suggest_name()
 
@@ -1073,19 +1706,23 @@ class Win(forms.WPFWindow):
         self.tbWDesc.Text = unicode(c.get('w_desc', 90))
         self.tbWMark.Text = unicode(c.get('w_mark', 30))
         self.tbWGraf.Text = unicode(c.get('w_graf', 30))
-        self.tbBorderW.Text = unicode(c.get('gfx_border_w', 0.5))
+        self.ckView.IsChecked = c.get('view_name_mode', L.VIEW_NAME_MODE) != u'none'
         self.tbPadText.Text = unicode(c.get('pad_text', 0))
         self.ckGfxBorder.IsChecked = bool(c.get('gfx_border', False))
         self.ckGfxSep.IsChecked = bool(c.get('gfx_sep', False))
         self.ckHeadRule.IsChecked = bool(c.get('head_rule', False))
+        self.ckProjectionTitles.IsChecked = bool(c.get('projection_titles', False))
         self.ckShowAll.IsChecked = bool(c.get('show_all', False))
+        kind = c.get('swatch')
+        self.cbSwatch.SelectedIndex = SWATCHES.index(kind) if kind in SWATCHES else 0
+        self.ckColors.IsChecked = bool(c.get('colors', True))
         self.ckSys.IsChecked = bool(c.get('sys', True))
         self.ckCnt.IsChecked = bool(c.get('cnt', False))
         self.ckMerge.IsChecked = bool(c.get('merge', False))
         self.ckGrid.IsChecked = bool(c.get('grid', False))
         self.ckHead.IsChecked = bool(c.get('head', True))
         self.ckFields.IsChecked = bool(c.get('fields', True))
-        self.ckBr.IsChecked = bool(c.get('br', True))
+        self.ckBr.IsChecked = bool(c.get('brackets', c.get('br', True)))
         # границы таблицы (05.12.2026): по умолчанию всё включено — как рисовалось раньше
         self.ckFrame.IsChecked = bool(c.get('frame_outer', True))
         self.ckHLines.IsChecked = bool(c.get('lines_h', True))
@@ -1103,6 +1740,7 @@ class Win(forms.WPFWindow):
             if v == (c.get('detail') or 'Fine'):
                 di = i
         self.cbDetail.SelectedIndex = di
+        self.cbVisual.SelectedIndex = 1 if c.get('display_style') == 'Wireframe' else 0
         # тип текста: сохранённый, иначе — некурсивный по умолчанию
         saved = c.get('text_type')
         ti = -1
@@ -1175,7 +1813,7 @@ class Win(forms.WPFWindow):
             except Exception:
                 continue
             out.append(dict(key=row_state_key(r),
-                            on=bool(dr[u'Вкл']),
+                            on=bool(dr[u'Вкл']), note=self.custom_note(dr),
                             name=unicode(dr[u'Наименование']),
                             mark=unicode(dr[u'Марка']),
                             flags=[bool(dr[c]) for c in VIEWCOLS]))
@@ -1188,10 +1826,14 @@ class Win(forms.WPFWindow):
         легенды → текущие настройки окна. Строки таблицы берём с листов, на которых
         эта легенда размещена.
         """
+        self.reset_scan()
+        self.row_ovr, self.edits = {}, {}
         i = self.cbLegend.SelectedIndex
+        self.cbMode.IsEnabled = i <= 0
+        self.bSave.Visibility = Visibility.Visible if i > 0 else Visibility.Collapsed
         if i <= 0:
             self.legend_view = None
-            self.bApply.Content = u'2. Создать легенду'
+            self.bApply.Content = u'Создать легенду'
             self.name_auto = True
             self.suggest_name()
             self.status(u'Новая легенда: будет создана новая легенда.')
@@ -1202,7 +1844,7 @@ class Win(forms.WPFWindow):
             self.legend_view = None
             return
         self.legend_view = v
-        self.bApply.Content = u'2. Доработать легенду'
+        self.bApply.Content = u'Доработать легенду'
         self.name_auto = False
         self.tbName.Text = v.Name or u''
         nm = v.Name or u''
@@ -1229,6 +1871,10 @@ class Win(forms.WPFWindow):
                 self.ckTitle.IsChecked = bool(cfg['show_title'])
             if 'title_raw' in cfg:
                 self.tbTitle.Text = cfg['title_raw'] or u''
+            if 'projection_titles' in cfg:
+                self.ckProjectionTitles.IsChecked = bool(cfg['projection_titles'])
+            if 'display_style' in cfg:
+                self.cbVisual.SelectedIndex = 1 if cfg['display_style'] == 'Wireframe' else 0
             if 'gfx_sep' in cfg:
                 self.ckGfxSep.IsChecked = bool(cfg['gfx_sep'])
             if 'head_rule' in cfg:
@@ -1243,6 +1889,8 @@ class Win(forms.WPFWindow):
                 legend_cfg_save(v.Id, o, nm)
             except Exception as ex:
                 cfg_log(u'Не удалось записать настройки легенды «%s» в хранилище: %s' % (nm, ex))
+        self.cbMode.SelectedIndex = 0
+        self.queue_preview()
         # листы, на которых размещена легенда: по ним наполняется таблица
         # при чтении из легенды берём именно её листы, а не то, что отмечено в окне
         sheets = [] if from_legend else self.picked_sheets()
@@ -1306,10 +1954,10 @@ class Win(forms.WPFWindow):
             pass
 
     def on_mode(self, s, e):
-        self.merge_done = False
         if self.cbMode.SelectedIndex == 2:
             self.set_all(True)
-        self.status(u'Режим: %s. Отметь листы и нажми «1. Сканировать листы».' % MODES[max(0, self.cbMode.SelectedIndex)])
+        self.source_changed()
+        self.status(u'Режим: %s. Отметь листы и нажми «Сканировать листы».' % MODES[max(0, self.cbMode.SelectedIndex)])
 
     def on_current(self, s, e):
         """Отметить лист, на котором открыт текущий вид."""
@@ -1363,7 +2011,8 @@ class Win(forms.WPFWindow):
 
     def num(self, tb, default):
         try:
-            return float((tb.Text or u'').replace(u',', u'.').strip())
+            v = float((tb.Text or u'').replace(u',', u'.').strip())
+            return v if 0 <= v <= 10000 else float(default)
         except Exception:
             return float(default)
 
@@ -1391,16 +2040,18 @@ class Win(forms.WPFWindow):
                     layout=self.layout(),
                     brackets=bool(self.ckBr.IsChecked),
                     detail=L.DETAIL[max(0, self.cbDetail.SelectedIndex)][1],
+                    display_style='Wireframe' if self.cbVisual.SelectedIndex == 1 else 'HLR',
                     text_type=self.text_type_name(), title=self.legend_title(),
                     show_title=bool(self.ckTitle.IsChecked),
                     title_raw=(self.tbTitle.Text or u'').strip(),
+                    colors=bool(self.ckColors.IsChecked), swatch=SWATCHES[max(0, self.cbSwatch.SelectedIndex)],
                     sys=bool(self.ckSys.IsChecked), cnt=bool(self.ckCnt.IsChecked), merge=bool(self.ckMerge.IsChecked),
                     grid=bool(self.ckGrid.IsChecked), head=bool(self.ckHead.IsChecked), open=bool(self.ckOpen.IsChecked),
                     coll=(self.colls[i - 1] if i > 0 else None),
                     w_desc=self.num(self.tbWDesc, 90), w_mark=self.num(self.tbWMark, 30),
                     w_graf=self.num(self.tbWGraf, 30),
                     gfx_border=bool(self.ckGfxBorder.IsChecked),
-                    gfx_border_w=self.num(self.tbBorderW, 0.5),
+                    view_name_mode=u'column' if self.ckView.IsChecked else u'none',
                     maxrows=self.max_rows(),
                     mode=max(0, min(len(MODES) - 1, self.cbMode.SelectedIndex)),
                     # эти ключи нужны для Shift+щелчка (сборка без окна) и для сохранения настроек
@@ -1412,6 +2063,7 @@ class Win(forms.WPFWindow):
                     lines_h=bool(self.ckHLines.IsChecked),
                     lines_v=bool(self.ckVLines.IsChecked),
                     # новое оформление (06.12.2026): разделители, отчёркивание, отступ текста
+                    projection_titles=bool(self.ckProjectionTitles.IsChecked),
                     gfx_sep=bool(self.ckGfxSep.IsChecked),
                     head_rule=bool(self.ckHeadRule.IsChecked),
                     pad_text=self.num(self.tbPadText, 0),
@@ -1436,6 +2088,16 @@ class Win(forms.WPFWindow):
             return 0
 
     def on_closing(self, s, e):
+        self.timer.Stop()
+        self.timer.Tick -= self.redraw
+        self.stage.SizeChanged -= self.resize_paper
+        self.stage.SizeChanged -= self.on_stage_size
+        self.workspace.SizeChanged -= self.on_workspace_size
+        self.rowTools.SizeChanged -= self.position_tools
+        self.paperScroll.ScrollChanged -= self.position_tools
+        self.active_boxes = []
+        self.rowTools.Visibility = Visibility.Collapsed
+        self.paper.Source = None
         cfg_save(self.options())
 
     # ---------------------------------------------------------------- таблица
@@ -1554,6 +2216,7 @@ class Win(forms.WPFWindow):
     def on_showall(self, s, e):
         self.apply_filter()
         self.renumber()
+        self.defer(self.restore_grid_selection)
 
     def on_row_button(self, s, e):
         """↑/↓ в строке таблицы — переставить строку в порядке легенды."""
@@ -1572,6 +2235,7 @@ class Win(forms.WPFWindow):
                 break
         if src is None:
             return
+        self.remember_row(i)
         k = vis.index(src)
         j = k - 1 if up else k + 1
         if j < 0 or j >= len(vis):
@@ -1587,6 +2251,8 @@ class Win(forms.WPFWindow):
         finally:
             self._busy = prev
         self.renumber()
+        self.queue_preview()
+        self.defer(self.restore_grid_selection)
         self.saved_order = self.order_keys()      # пересканирование не должно терять порядок
         self.status(u'Порядок строк изменён: %s' % (u'выше' if up else u'ниже'))
 
@@ -1753,6 +2419,12 @@ class Win(forms.WPFWindow):
             idx = self.header_index_of_source(e.OriginalSource)
             if idx < 0:
                 self._grip = None
+                # Вложенные флажки и стрелки могут перехватить клик до DataGrid.
+                from System.Windows.Controls import ItemsControl, DataGridRow
+                container = ItemsControl.ContainerFromElement(self.grid, e.OriginalSource)
+                from System.Windows.Input import Keyboard
+                if isinstance(container, DataGridRow) and not container.IsSelected and not int(Keyboard.Modifiers):
+                    self.grid.SelectedItem = container.Item
                 return
             x = None
             try:
@@ -1838,16 +2510,22 @@ class Win(forms.WPFWindow):
         elif not sheets:
             self.status(u'Не отмечено ни одного листа.', True)
             return
+        self.bApply.IsEnabled = False
+        self.timer.Stop()
+        self.scanned = None
+        self.empty_paper(u'Сканирование листов…')
+        self.preview_cache = P.Projections(doc)
+        self.colors = []
         t0 = time.time()
-        self.merge_done = False
         if o['mode'] == 1:
             allrows = []
             info = dict(views=0, elements=0, hidden=0)
             for sh in sheets:
                 rows, inf = L.collect(doc, [sh], o['param'] or u'ADSK_Наименование')
-                if o['merge']:
-                    rows = L.merge_same(rows)
                 num = (sh.SheetNumber or u'').strip()
+                for r in inf['colors']:
+                    r['sheet_num'] = num
+                    self.colors.append(r)
                 for r in rows:
                     r['sheet_num'] = num
                     allrows.append(r)
@@ -1855,31 +2533,41 @@ class Win(forms.WPFWindow):
                     info[k] += inf.get(k, 0)
             self.rows = allrows
             self.info = info
-            self.merge_done = bool(o['merge'])
         else:
             self.rows, self.info = L.collect(doc, sheets, o['param'] or u'ADSK_Наименование')
+            self.colors = self.info['colors']
         self.t_collect = time.time() - t0
+        if not self.rows:
+            self.reset_scan()
+            self.empty_paper(u'На выбранных листах нет подходящих элементов.')
+            self.status(u'Измените выбор листов и повторите сканирование.')
+            return
+        self.scanned = self.source_key()
+        self.undo_keys.clear()
+        self.bUndoHide.Visibility = Visibility.Collapsed
+        self.paperScroll.ScrollToTop()
         self.fill_table()
 
+    def custom_note(self, dr):
+        value = unicode(dr[u'Примечание'])
+        return value if value != self.auto_notes.get(int(dr[u'_i'])) else None
+
     def fill_table(self):
+        self.cbSwatch.IsEnabled = bool(self.ckColors.IsChecked)
         if not self.rows:
             return
         o = self.options()
         self._busy = True
         try:
-            def rkey(r):
-                k = r['key']
-                return (k, r.get('sheet_num', u'')) if r.get('sheet_num') else k
-            keep = {}
-            if self.shown and self.grid.ItemsSource is not None:      # сохранить правки и галочки
-                for dr in self.table.Rows:
-                    r = self.shown[int(dr[u'_i'])]
-                    keep[rkey(r)] = (bool(dr[u'Вкл']), unicode(dr[u'Наименование']),
-                                     tuple(bool(dr[c]) for c in VIEWCOLS), unicode(dr[u'Марка']))
-            if self.merge_done:
-                rows = list(self.rows)
-            else:
-                rows = L.merge_same(self.rows) if o['merge'] else list(self.rows)
+            if self.table is not None:
+                self.grid.CommitEdit()
+                self.grid.CommitEdit()
+                for state in self.row_state():
+                    self.edits[state['key']] = state
+            self.auto_notes = {}
+            rows = L.merge_same(self.rows) if o['merge'] else list(self.rows)
+            if o['colors']:
+                rows.extend(self.colors)
             rows = L.apply_order(rows, self.saved_order)      # порядок инженера — он и есть порядок легенды
             t = DataTable()
             for c in COLS:
@@ -1888,26 +2576,29 @@ class Win(forms.WPFWindow):
             for cname, ctype in SERVICE_COLS:
                 t.Columns.Add(cname, ctype)
             for i, r in enumerate(rows):
-                on, name, flags, mark = keep.get(rkey(r), (r['main'], r['name'], self.preset_flags(),
-                                                           r.get('mark', u'')))
-                # сохранённое состояние строки (доработка легенды) — важнее собранного заново
-                ov = self.row_ovr.get(row_state_key(r))
-                if ov:
-                    on = bool(ov.get('on', on))
-                    name = ov.get('name') or name
-                    mark = ov.get('mark') or mark
-                    fl = ov.get('flags')
-                    if fl and len(fl) == len(VIEWCOLS):
-                        flags = tuple(bool(x) for x in fl)
+                key = row_state_key(r)
+                ov = self.edits.get(key) or self.row_ovr.get(key) or {}
+                on = bool(ov.get('on', r['main']))
+                name = ov.get('name', r['name'])
+                mark = ov.get('mark', r.get('mark', u''))
+                default = tuple(VIEWDIR[c] == L.PROJ_3D for c in VIEWCOLS) if r.get('rgb') else self.preset_flags()
+                flags = ov.get('flags') or default
+                if len(flags) != len(VIEWCOLS):
+                    flags = self.preset_flags()
+                self.auto_notes[i] = L.note_text(r, o['sys'], o['cnt'])
+                note = ov.get('note')
+                if note is None:
+                    note = self.auto_notes[i]
                 vlist = self.enabled_views(r)
                 vtext = u', '.join(vlist) if vlist else (
                     (r.get('view_text', u'') + u' (выкл)') if r.get('view_text') else u'—')
                 t.Rows.Add(on, r['cat'], r['family'], r['type'] if r.get('merged', 1) == 1 else u'%s (+%d)' % (r['type'], r['merged'] - 1),
-                           mark, name, L.note_text(r, o['sys'], o['cnt']), r['count'], r['sheet_text'],
+                           mark, name, note, r['count'], r['sheet_text'],
                            vtext, flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], i,
                            u'', i)
             self.shown = rows
             self.table = t
+            self.edit_key = None
             try:
                 t.ColumnChanged += self.on_colchanged
             except Exception:
@@ -1933,9 +2624,11 @@ class Win(forms.WPFWindow):
                 self.wpCats.Children.Add(cb)
             # виды: список названий видов с галочками (вид включён целиком)
             self.build_view_list()
-            self.bApply.IsEnabled = True
         finally:
             self._busy = False
+        self.queue_preview()
+        if self.rowList.Visibility == Visibility.Visible:
+            self.defer(self.restore_grid_selection)
         n_on = sum(1 for dr in self.table.Rows if dr[u'Вкл'])
         self.status(u'Сканировано: видов %d, элементов %d (скрыто фильтрами %d) → строк %d, отмечено в легенду %d. '
                     u'Чтение %.1f с. Модель не менялась.%s'
@@ -1951,6 +2644,7 @@ class Win(forms.WPFWindow):
             n = unicode(e.Column.ColumnName)
         except Exception:
             n = u''
+        self.queue_preview()
         if n == u'Вкл':
             self.renumber()
 
@@ -1965,6 +2659,8 @@ class Win(forms.WPFWindow):
         finally:
             self._busy = prev
         self.renumber()
+        self.defer(self.restore_grid_selection)
+        self.queue_preview()
 
     # ---------------------------------------------------------------- виды (названия видов модели)
     def all_view_names(self):
@@ -1985,7 +2681,7 @@ class Win(forms.WPFWindow):
 
     def enabled_views(self, r):
         """Виды строки, включённые инженером (пусто — вид выключен)."""
-        return [v for v in (r.get('views') or []) if self.view_on(v)]
+        return sorted([v for v in (r.get('views') or []) if self.view_on(v)], key=L.nat_key)
 
     def build_view_list(self):
         """Список видов с галочками: включён вид — все его строки идут в легенду."""
@@ -2042,12 +2738,15 @@ class Win(forms.WPFWindow):
         finally:
             self._busy = prev
 
-    def picked_rows(self):
+        self.queue_preview()
+
+    def picked_rows(self, commit=True):
         """Строки, которые пойдут в легенду, — в порядке инженера (он и есть порядок легенды)."""
         if self.table is None:
             return []
-        self.grid.CommitEdit()
-        self.grid.CommitEdit()
+        if commit:
+            self.grid.CommitEdit()
+            self.grid.CommitEdit()
         out = []
         for dr in self.ordered_rows():
             if not dr[u'Вкл']:
@@ -2056,10 +2755,12 @@ class Win(forms.WPFWindow):
             vlist = self.enabled_views(r)
             if r.get('views') and not vlist:
                 continue          # все виды строки выключены — в легенду она не идёт
-            out.append(dict(type_id=r['type_id'], name=unicode(dr[u'Наименование']),
+            out.append(dict(type_id=r['type_id'], sample_id=r.get('sample_id'), name=unicode(dr[u'Наименование']),
                             mark=unicode(dr[u'Марка']), note=unicode(dr[u'Примечание']),
                             family=r.get('family', u''), cat=r.get('cat', u''), type=r.get('type', u''),
+                            rgb=r.get('rgb'), system_id=r.get('system_id'),
                             cat_id=r.get('cat_id', 0), key=L.row_key(r),
+                            _keys=r.get('_keys') or [L.row_key(r)],
                             count=r.get('count', 0), sheet_text=r.get('sheet_text', u''),
                             view_text=(u', '.join(vlist) if vlist else r.get('view_text', u'')),
                             views=[VIEWDIR[c] for c in VIEWCOLS if dr[c]],
@@ -2083,11 +2784,13 @@ class Win(forms.WPFWindow):
         self._busy = True
         try:
             for dr in self.table.Rows:
+                if self.shown[int(dr[u'_i'])].get('rgb'):
+                    continue
                 for j, c in enumerate(VIEWCOLS):
                     dr[c] = flags[j]
         finally:
             self._busy = prev
-        self.status(u'Проекции для всех строк: ' + u', '.join(
+        self.status(u'Проекции элементов: ' + u', '.join(
             [c for j, c in enumerate(VIEWCOLS) if flags[j]]))
 
     def text_style(self):
@@ -2128,28 +2831,13 @@ class Win(forms.WPFWindow):
         self.status(u'Отчёт по сборке: %s' % path)
 
     # ---------------------------------------------------------------- применить
-    def has_drafts(self):
-        for v in DB.FilteredElementCollector(doc).OfClass(DB.View):
-            try:
-                if v.ViewType == DB.ViewType.Legend and v.Name.startswith(u'db_Черновик'):
-                    return True
-            except Exception:
-                pass
-        return False
-
-    def drop_drafts(self):
-        """Убрать временные черновики легенды (их создаёт этот же инструмент)."""
-        n = 0
-        for v in list(DB.FilteredElementCollector(doc).OfClass(DB.View)):
-            try:
-                if v.ViewType == DB.ViewType.Legend and v.Name.startswith(u'db_Черновик'):
-                    doc.Delete(v.Id)
-                    n += 1
-            except Exception:
-                pass
-        return n
-
     def on_apply(self, s, e):
+        self.source_changed()
+        if self.scanned is None:
+            return
+        if self.timer.IsEnabled or self.paper.Source is None:
+            self.redraw()
+            return
         data = self.picked_rows()
         if not data:
             self.status(u'Не отмечено ни одной строки.', True)
@@ -2159,7 +2847,7 @@ class Win(forms.WPFWindow):
             if len(data) > o['maxrows']:
                 data = data[:o['maxrows']]
                 self.status(u'Взято первые %d строк из отмеченных.' % len(data))
-        if L.find_seed(doc) is None:
+        if any(not r.get('rgb') or o['swatch'] == 'model' for r in data) and L.find_seed(doc) is None:
             if not forms.alert(u'В проекте нет ни одного компонента легенды — Revit API не умеет создавать его с нуля, '
                                u'только копировать.\n\nПоложи в любую легенду один компонент (Аннотации → Компонент → '
                                u'Компонент легенды) и запусти снова — или продолжи: будет таблица без обозначений.',
@@ -2186,8 +2874,6 @@ class Win(forms.WPFWindow):
             o['keep_name'] = True
             o['mode'] = 0
             o['name'] = into.Name or o['name']
-        if self.has_drafts():
-            self.other_view()          # активный вид удалить нельзя
         # честный статус ДО сборки: инженер видит, что идёт, сколько и сколько ждать
         self.status(u'Идёт сборка: строк %d, компонентов ~%d, ожидаемое время ≈ %d с. '
                     u'Revit занят — окно не отвечает, это нормально.'
@@ -2197,7 +2883,6 @@ class Win(forms.WPFWindow):
         t = DB.Transaction(doc, u'XYZ: Легенда обозначений')
         t.Start()
         try:
-            self.drop_drafts()
             if o['mode'] == 1:
                 groups, order = {}, []
                 for d in data:
@@ -2234,7 +2919,8 @@ class Win(forms.WPFWindow):
                         pass
                     res['name'] = o['name']
                     res['edited'] = True
-            t.Commit()
+            if t.Commit() != DB.TransactionStatus.Committed:
+                raise Exception(u'Revit отменил создание легенды.')
         except Exception:
             if t.HasStarted() and not t.HasEnded():
                 t.RollBack()
@@ -2245,16 +2931,6 @@ class Win(forms.WPFWindow):
         save_legend_cfgs(res, o)
         self.result = res
         self.Close()
-
-    def other_view(self):
-        """Переключиться на любой лист — чтобы можно было удалить черновик (активный вид не удаляется)."""
-        for v in DB.FilteredElementCollector(doc).OfClass(DB.ViewSheet):
-            try:
-                uidoc.ActiveView = v
-                return True
-            except Exception:
-                pass
-        return False
 
 
 def shift_click():
@@ -2298,8 +2974,9 @@ def options_from_cfg(c):
     return dict(param=(c.get('param') or u'ADSK_Наименование').strip(), scale=scale,
                 views=list(L.PROJ_SETS[proj][1]), section_mode=c.get('section_mode') or u'flat',
                 words=words, group_by=c.get('group_by') or u'family',
-                layout=c.get('layout') or u'stack',
-                brackets=bool(c.get('br', True)), detail=c.get('detail') or 'Fine',
+                layout=c.get('layout') or u'stack', view_name_mode=c.get('view_name_mode', L.VIEW_NAME_MODE),
+                brackets=bool(c.get('brackets', c.get('br', True))), detail=c.get('detail') or 'Fine',
+                display_style='Wireframe' if c.get('display_style') == 'Wireframe' else 'HLR',
                 text_type=c.get('text_type') or u'',
                 title=(c.get('title') or u'').strip() if c.get('show_title') else u'',
                 show_title=bool(c.get('show_title', False)),
@@ -2315,6 +2992,8 @@ def options_from_cfg(c):
                 lines_h=bool(c.get('lines_h', True)), lines_v=bool(c.get('lines_v', True)),
                 sheets=list(c.get('sheets') or []), order=list(c.get('order') or []),
                 views_off=list(c.get('views_off') or []),
+                colors=bool(c.get('colors', True)), swatch=c.get('swatch', 'square'),
+                projection_titles=bool(c.get('projection_titles', False)),
                 gfx_sep=bool(c.get('gfx_sep', False)),
                 head_rule=bool(c.get('head_rule', False)),
                 pad_text=pad_text,
@@ -2351,8 +3030,8 @@ def all_sheets():
 
 
 def build_legend_now(data, o, name):
-    """Собрать легенду в модели — как по кнопке «2. Создать легенду»."""
-    if L.find_seed(doc) is None:
+    """Собрать легенду в модели — как по кнопке «Создать легенду»."""
+    if any(not r.get('rgb') or o['swatch'] == 'model' for r in data) and L.find_seed(doc) is None:
         forms.alert(u'В проекте нет ни одного компонента легенды — Revit API не умеет создавать его с нуля, '
                     u'только копировать.\n\nПоложи в любую легенду один компонент (Аннотации → Компонент → '
                     u'Компонент легенды) и запусти снова.', title=TITLE)
@@ -2389,7 +3068,8 @@ def build_legend_now(data, o, name):
         else:
             res = L.build(doc, data, o)
             res['view_id'] = res['view'].Id
-        t.Commit()
+        if t.Commit() != DB.TransactionStatus.Committed:
+            raise Exception(u'Revit отменил создание легенды.')
     except Exception:
         if t.HasStarted() and not t.HasEnded():
             t.RollBack()
@@ -2415,7 +3095,16 @@ def run_shift():
             forms.alert(u'В проекте нет листов.', title=TITLE)
             return True
     try:
-        rows, info = L.collect(doc, sheets, o['param'] or u'ADSK_Наименование')
+        rows = []
+        batches = [[sh] for sh in sheets] if o['mode'] == 1 else [sheets]
+        for batch in batches:
+            items, info = L.collect(doc, batch, o['param'] or u'ADSK_Наименование')
+            if o['colors']:
+                items.extend(info['colors'])
+            if o['mode'] == 1:
+                for r in items:
+                    r['sheet_num'] = batch[0].SheetNumber.strip()
+            rows.extend(items)
     except Exception as ex:
         forms.alert(u'Не удалось прочитать листы: %s' % ex, title=TITLE)
         return True
@@ -2424,7 +3113,7 @@ def run_shift():
     off = set(o.get('views_off') or [])
     data = []
     for r in rows:
-        vs = [v for v in (r.get('views') or []) if v not in off]
+        vs = sorted([v for v in (r.get('views') or []) if v not in off], key=L.nat_key)
         if r.get('views') and not vs:
             continue              # вид выключен — строка в легенду не идёт
         # номер листа: для режима «отдельная легенда на каждый лист»
@@ -2438,7 +3127,8 @@ def run_shift():
                          cat_id=r.get('cat_id', 0), key=L.row_key(r),
                          sheet_text=r.get('sheet_text', u''),
                          view_text=(u', '.join(vs) if vs else r.get('view_text', u'')),
-                         views=list(o['views']), sheet=num))
+                         rgb=r.get('rgb'), system_id=r.get('system_id'),
+                         views=[L.PROJ_3D] if r.get('rgb') else list(o['views']), sheet=num))
     data = L.apply_order(data, o.get('order'))      # порядок инженера из настроек
     if o.get('maxrows'):
         data = data[:o['maxrows']]
@@ -2464,6 +3154,9 @@ def run_shift():
         msg = u'Создана легенда «%s».\n\nСтрок: %d, с обозначением: %d.' % (res['name'], res['rows'], res['placed'])
     if res['nosym']:
         msg += u'\nБез обозначения (Revit не пускает тип в легенду): %d' % len(res['nosym'])
+    for warning in set(res.get('errors') or []):
+        if warning.startswith(u'Визуальный стиль'):
+            msg += u'\n' + warning
     msg += u'\nВремя: %d с. Отмена — Ctrl+Z.' % int(round(time.time() - t0))
     detail = report_detail(res)
     forms.alert(msg, title=TITLE, expanded=detail or None)
@@ -2500,6 +3193,9 @@ def main():
         msg = u'Создана легенда «%s».\n\nСтрок: %d, с обозначением: %d.' % (res['name'], res['rows'], res['placed'])
     if res['nosym']:
         msg += u'\nБез обозначения (Revit не пускает тип в легенду): %d' % len(res['nosym'])
+    for warning in set(res.get('errors') or []):
+        if warning.startswith(u'Визуальный стиль'):
+            msg += u'\n' + warning
     msg += u'\nВремя: %d с. Отмена — Ctrl+Z.' % int(round(res['time']))
     detail = report_detail(res)
     forms.alert(msg, title=TITLE, expanded=detail or None)

@@ -18,7 +18,7 @@ import re
 import time
 from Autodesk.Revit.DB import (XYZ, ElementId, FilteredElementCollector, BuiltInCategory, BuiltInParameter,
                                ElementTransformUtils, CopyPasteOptions, Transform, TextNote, TextNoteOptions,
-                               TextNoteType, View, ViewType, ViewDuplicateOption, ViewDetailLevel, Line,
+                               TextNoteType, View, ViewType, ViewDuplicateOption, ViewDetailLevel, DisplayStyle, Line,
                                ParameterFilterElement, ElementMulticategoryFilter, CategoryType, Element,
                                ElementTypeGroup, HorizontalTextAlignment, Viewport, ViewSheet, FamilySymbol)
 from System.Collections.Generic import List
@@ -44,15 +44,13 @@ COMP_VIEWS = ((u'План', -8), (u'Спереди', -7), (u'Сзади', -6), (
 # Набор проекций по эталону «Условные обозначения»: план → фасад → сбоку → 3D
 PROJ_PLAN, PROJ_FRONT, PROJ_SIDE, PROJ_3D = -8, -7, -10, -3
 PROJ_ETALON = (PROJ_PLAN, PROJ_FRONT, PROJ_SIDE, PROJ_3D)
-PROJ_SETS = ((u'Одна — как раньше (вид по умолчанию)', (PROJ_PLAN,)),
+PROJ_SETS = ((u'План', (PROJ_PLAN,)),
              (u'Две — план и фасад', (PROJ_PLAN, PROJ_FRONT)),
              (u'Три — план, фасад, 3D', (PROJ_PLAN, PROJ_FRONT, PROJ_3D)),
-             (u'Четыре — план, фасад, сбоку, 3D (по эталону)', PROJ_ETALON))
+             (u'План, фасад, сбоку и 3D', PROJ_ETALON))
 # фигурная скобка — семейство-аннотация из эталонного проекта Бересты
 BRACE_FAMILY = u'ТипАн_Фигурная скобка'
 BRACE_PARAM = u'Ширина'
-# параметры длины штриха скобки — ищем по любому из имён (в проекте имя может отличаться)
-BRACE_PARAMS = (u'Ширина', u'Ширина штриха', u'Длина', u'Длина штриха', u'Width', u'Length')
 # ---- КАК ПОКАЗЫВАТЬ НАЗВАНИЕ ВИДА В ЛЕГЕНДЕ (переключается в одном месте) ----
 #   u'column' — отдельная колонка «Вид» рядом с графикой (по умолчанию, решение инженера);
 #   u'header' — название вида — заголовком над графикой;
@@ -61,11 +59,6 @@ BRACE_PARAMS = (u'Ширина', u'Ширина штриха', u'Длина', u'
 VIEW_NAME_MODE = u'column'
 # ширина колонки «Вид», мм на листе
 VIEW_COL_W = 50.0
-# ---- ГДЕ СТАВИТЬ ОПИСАНИЕ ГРУППЫ ОДНОТИПНЫХ (в скобках) --------------------
-#   u'prev'  — на строку ПРЕДЫДУЩЕЙ записи: описание группы должно встать в одну
-#               строку с текстом предыдущей графы (требование инженера);
-#   u'first' — на первую строку группы (как было раньше).
-GROUP_DESC_PLACE = u'prev'
 # марка изделия — для колонки «Описание» (эталон: марка + наименование)
 MARK_PARAMS = (u'ADSK_Марка', u'Марка', u'ADSK_Обозначение')
 # Расстановка компонентов: копия со смещением дешевле MoveElement (~0,16 с на элемент по замеру
@@ -201,10 +194,78 @@ def common_name(names, fallback):
     return pref if len(pref) >= 4 else fallback
 
 
+class SystemRows(object):
+    """По одному образцу на видимый тип системы, включая сети со скрытыми трассами."""
+    def __init__(self, doc):
+        self.doc = doc
+        self.found = {}
+        self.samples = {}
+        self.sources = {}
+        for pipe, categories in (
+                (False, ('DuctCurves', 'FlexDuctCurves', 'DuctTerminal', 'DuctFitting', 'DuctAccessory')),
+                (True, ('PipeCurves', 'FlexPipeCurves', 'PipeAccessory', 'PipeFitting',
+                        'PlumbingFixtures', 'Sprinklers'))):
+            for name in categories:
+                self.sources[_bic('OST_' + name)] = pipe
+        self.equipment = _bic('OST_MechanicalEquipment')
+
+    def sample(self, pipe):
+        if pipe not in self.samples:
+            bic = BuiltInCategory.OST_PipeCurves if pipe else BuiltInCategory.OST_DuctCurves
+            types = FilteredElementCollector(self.doc).OfCategory(bic).WhereElementIsElementType()
+            self.samples[pipe] = next((idv(t.Id) for t in types if pipe or
+                                       unicode(getattr(t, 'Shape', '')) == 'Round'), None)
+        return self.samples[pipe]
+
+    def add(self, el, cid, num, view):
+        if cid == self.equipment:
+            kinds = (False, True)
+        elif cid in self.sources:
+            kinds = (self.sources[cid],)
+        else:
+            return
+        for pipe in kinds:
+            bip = (BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM if pipe
+                   else BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)
+            p = el.get_Parameter(bip)
+            if p is None or not p.HasValue or unicode(p.StorageType) != 'ElementId':
+                continue
+            sid = p.AsElementId()
+            if idv(sid) < 0:
+                continue
+            key = (pipe, idv(sid))
+            if key not in self.found:
+                st = self.doc.GetElement(sid)
+                color = getattr(st, 'LineColor', None)
+                tid = self.sample(pipe)
+                if color is None or not color.IsValid:
+                    self.found[key] = None
+                    continue
+                code = getattr(st, 'Abbreviation', None) or u''
+                desc = (_pstr(st, u'Комментарии к типоразмеру') or _pstr(st, u'Описание')
+                        or _pstr(st, u'Type Comments') or _pstr(st, u'Description') or _name(st))
+                self.found[key] = dict(type_id=tid or -1, system_id=idv(sid), rgb=(color.Red, color.Green, color.Blue),
+                                       key=key, cat_id=idv(st.Category.Id), cat=u'Цвета систем',
+                                       family=u'Труба' if pipe else u'Воздуховод', type=_name(st),
+                                       name=desc, mark=code, main=True, ids=set(), systems=set(),
+                                       sheets=set(), views=set(), count=0, sys_text=u'')
+            r = self.found[key]
+            if r:
+                r['sheets'].add(num)
+                r['views'].add(view)
+
+    def rows(self):
+        rows = [r for r in self.found.values() if r]
+        for r in rows:
+            r['sheet_text'] = u', '.join(sorted(r['sheets'], key=nat_key))
+            r['view_text'] = u', '.join(sorted(r['views'], key=nat_key))
+        return sorted(rows, key=lambda r: (r['family'], nat_key(r['mark']), nat_key(r['name'])))
+
+
 def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=None):
     """sheets — ViewSheet. Возвращает (rows, info): rows — список словарей (по типу), отсортирован;
     info — {'views': n, 'elements': n, 'hidden': n}. Модель не меняет."""
-    rows, types = {}, {}
+    rows, systems = {}, SystemRows(doc)
     n_views = n_el = n_hid = 0
     for si, sh in enumerate(sheets):
         num = (sh.SheetNumber or u'').strip()
@@ -230,6 +291,7 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
                     n_hid += 1
                     continue
                 n_el += 1
+                systems.add(el, cid, num, v.Name)
                 key = (cid, idv(tid))
                 r = rows.get(key)
                 if r is None:
@@ -240,7 +302,7 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
                     except Exception:
                         pass
                     r = dict(key=key, cat=cat.Name, cat_id=cid, type_id=idv(tid), family=fam, type=_name(t),
-                             ids=set(), sheets=set(), views=set(), systems=set(), names={}, tname=_pstr(t, name_param),
+                             sample_id=idv(el.Id), ids=set(), sheets=set(), views=set(), systems=set(), names={}, tname=_pstr(t, name_param),
                              mark=_mark(t), main=cid in MAIN_IDS)
                     rows[key] = r
                 r['ids'].add(idv(el.Id))
@@ -275,14 +337,14 @@ def collect(doc, sheets, name_param=u'ADSK_Наименование', progress=N
         r['view_text'] = u', '.join(sorted(r['views'], key=nat_key))
         out.append(r)
     out.sort(key=lambda r: (ORDER.get(r['cat_id'], 99), r['cat'], nat_key(r['family']), nat_key(r['type'])))
-    return out, dict(views=n_views, elements=n_el, hidden=n_hid)
+    return out, dict(views=n_views, elements=n_el, hidden=n_hid, colors=systems.rows())
 
 
 def merge_same(rows):
     """Типы одного семейства с одинаковым наименованием — одной строкой (обозначение — первого типа)."""
     out, seen = [], {}
     for r in rows:
-        k = (r['cat_id'], r['family'], (r.get('name') or u'').strip().lower())
+        k = (r.get('sheet_num'), r.get('system_id'), r['cat_id'], r['family'], (r.get('name') or u'').strip().lower())
         m = seen.get(k)
         if m is None:
             m = dict(r)
@@ -291,6 +353,7 @@ def merge_same(rows):
             m['sheets'] = set(r['sheets'])
             m['views'] = set(r.get('views') or [])
             m['merged'] = 1
+            m['_keys'] = [row_key(r)]
             seen[k] = m
             out.append(m)
         else:
@@ -299,6 +362,7 @@ def merge_same(rows):
             m['sheets'] |= r['sheets']
             m['views'] |= set(r.get('views') or [])
             m['merged'] += 1
+            m['_keys'].append(row_key(r))
             m['main'] = m['main'] or r['main']
     for m in out:
         m['count'] = len(m['ids'])
@@ -309,6 +373,8 @@ def merge_same(rows):
 
 
 def note_text(r, systems=True, count=False):
+    if r.get('rgb'):
+        return u''
     parts = []
     if systems and r.get('sys_text'):
         parts.append(r['sys_text'])
@@ -625,23 +691,18 @@ def _sec_of(r, sections):
 
 def _grp_key(r):
     """Ключ группировки для скобок: первые знаки марки (эталон: ARUM…, ARUN…)."""
+    if r.get('rgb'):
+        return u'system:%s' % r.get('system_id')
     m = (r.get('mark') or u'').strip()
     if m:
-        return u'm:' + m[:4].lower()
-    return u'n:' + (r.get('name') or u'').strip().lower()
+        return u'%s|%s|m:%s' % (r.get('cat_id'), r.get('family'), m[:4].lower())
+    return u'%s|%s|n:%s' % (r.get('cat_id'), r.get('family'), (r.get('name') or u'').strip().lower())
 
 
-def _fam_of(name):
-    """Семейство из наименования «Семейство : Тип»."""
-    n = (name or u'').strip()
-    i = n.find(u' : ')
-    return n[:i] if i > 0 else u''
-
-
-def clear_legend(doc, lg):
+def clear_legend(doc, lg, keep_id=None):
     """Очистить вид-легенду от содержимого (для пересборки черновика)."""
     ids = [e.Id for e in FilteredElementCollector(doc, lg.Id).WhereElementIsNotElementType()
-           if e.Category is not None and e.Id != lg.Id]
+           if e.Category is not None and e.Id != lg.Id and e.Id != keep_id]
     n = 0
     for i in ids:
         try:
@@ -654,140 +715,72 @@ def clear_legend(doc, lg):
 
 
 def brace_symbol(doc):
-    """Символ семейства-аннотации «фигурная скобка» — как в эталоне Бересты.
-
-    Сначала — точное имя BRACE_FAMILY, потом любое семейство, в названии которого
-    есть «скобк» или «brace»: имя в проекте инженера может отличаться, а без
-    семейства скобки рисуются простыми линиями (не то, что просил инженер).
-    """
-    best = None
-    for fs in FilteredElementCollector(doc).OfClass(FamilySymbol):
-        try:
-            if fs.Category is None:
-                continue
-            nm = fs.FamilyName or u''
-            if nm == BRACE_FAMILY:
-                return fs
-            low = nm.lower()
-            if u'скобк' in low or u'brace' in low:
-                cat = u''
-                try:
-                    cat = (fs.Category.Name or u'').lower()
-                except Exception:
-                    cat = u''
-                if u'аннотац' in cat or u'annotation' in cat:
-                    return fs              # аннотация — годится сразу
-                if best is None:
-                    best = fs
-        except Exception:
-            pass
-    return best
-
-
-def _brace_param(inst):
-    """Параметр длины штриха скобки («Ширина» и похожие имена)."""
-    try:
-        for p in inst.Parameters:
-            try:
-                nm = p.Definition.Name or u''
-                if nm in BRACE_PARAMS and not p.IsReadOnly:
-                    return p
-            except Exception:
-                pass
-    except Exception:
-        pass
+    for sym in FilteredElementCollector(doc).OfClass(FamilySymbol):
+        if sym.FamilyName == BRACE_FAMILY:
+            return sym
     return None
 
 
-_brace_factor = {}      # {(id символа, масштаб): (k, c, толщина)} — длина штриха скобки (футы) от «Ширины» (футы)
+def brace_segments(x, top, bottom, k):
+    """Профиль ТипАн после поворота на 90°. Концы слева, остриё справа."""
+    r = min(2.5 * k, (top - bottom) / 5.0)
+    mid = (top + bottom) / 2.0
+    q = r / math.sqrt(2.0)
+    for y, sign in ((top, -1), (bottom, 1)):
+        a = (x + r, y + sign * r)
+        b = (x + r, mid - sign * r)
+        yield ((x, y), (x + q, y + sign * (r - q)), a)
+        yield (a, b)
+        yield (b, (x + 2 * r - q, mid - sign * (r - q)), (x + 2 * r, mid))
 
 
-def _brace_calibrate(doc, lg, sym, errs, scale):
-    """Как длина штриха скобки зависит от её «Ширины»: L = k·w + c (w — футы модели).
-
-    В эталоне «Ширина» задаёт ДЛИНУ штриха, а не высоту: скобка повёрнута на 90° и растёт
-    вертикально на всю высоту группы. Калибруем по ширине пробного экземпляра (это длина штриха).
-    Зависимость от масштаба вида: в легенде 1:75 длина = 75·«Ширина», в 1:50 — 50·«Ширина».
-    """
-    key = (idv(sym.Id), int(scale))
-    if key in _brace_factor:
-        return _brace_factor[key]
-    probes = []
-    try:
-        for wm in (0.05, 0.10):                   # метры
-            wf = wm / 0.3048                      # → футы модели
-            inst = doc.Create.NewFamilyInstance(XYZ(-100.0, -100.0, 0), sym, lg)
-            p = _brace_param(inst)
-            if p is None:
-                raise Exception(u'нет параметра «%s»' % BRACE_PARAM)
-            p.Set(wf)
-            probes.append((inst, wf))
-        doc.Regenerate()
-        ls, th = [], 0.0
-        for inst, wf in probes:
-            b = _bb(inst, lg)
-            ls.append((b[2] - b[0]) if b else 0.0)        # ширина = длина штриха
-            th = max(th, (b[3] - b[1]) if b else 0.0)     # толщина — постоянная
-        if ls[1] > ls[0]:
-            k = (ls[1] - ls[0]) / (probes[1][1] - probes[0][1])
-            c = ls[0] - k * probes[0][1]
-        else:
-            k, c = 0.0, 0.0
-        _brace_factor[key] = (k, c, th)
-    except Exception as ex:
-        if len(errs) < 6:
-            errs.append(u'скобка: %s' % ex)
-        _brace_factor[key] = (0.0, 0.0, 0.0)
-    finally:
-        for inst, w in probes:
-            try:
-                doc.Delete(inst.Id)
-            except Exception:
-                pass
+def place_brace(doc, lg, symbol, x, top, bottom, k, errs):
+    from Autodesk.Revit.DB import Arc, SubTransaction
+    if symbol is not None and top - bottom >= 12.5 * k:
+        sub = SubTransaction(doc)
+        sub.Start()
         try:
-            doc.Regenerate()
-        except Exception:
-            pass
-    return _brace_factor[key]
-
-
-def _brace_width_ft(k, c, target_ft):
-    """«Ширина» скобки (футы модели) под нужную длину штриха в футах."""
-    if not k:
-        return 0.1
-    w = (target_ft - c) / k
-    return max(0.01, min(10.0, w))
-
-
-def _brace_place(doc, lg, sym, w_ft, point):
-    """Экземпляр скобки заданной длины, повёрнутый вертикально (как в эталоне)."""
-    inst = doc.Create.NewFamilyInstance(point, sym, lg)
-    p = _brace_param(inst)
-    if p is not None:
-        p.Set(w_ft)
-    try:
-        ElementTransformUtils.RotateElement(doc, inst.Id,
-                                            Line.CreateBound(point, point + XYZ.BasisZ),
-                                            math.pi / 2.0)
-    except Exception:
-        pass
-    return inst
+            if not symbol.IsActive:
+                symbol.Activate()
+                doc.Regenerate()
+            p = XYZ(x, (top + bottom) / 2.0, 0)
+            inst = doc.Create.NewFamilyInstance(p, symbol, lg)
+            width = inst.LookupParameter(BRACE_PARAM)
+            if width is None or width.IsReadOnly or not width.Set((top - bottom) / lg.Scale):
+                raise ValueError(BRACE_PARAM)
+            axis = Line.CreateBound(p, XYZ(x, p.Y, 1.0))
+            ElementTransformUtils.RotateElement(doc, inst.Id, axis, math.pi / 2.0)
+            sub.Commit()
+            return
+        except Exception as ex:
+            if sub.HasStarted() and not sub.HasEnded():
+                sub.RollBack()
+            if len(errs) < 8:
+                errs.append(u'Скобка выполнена дугами (%s)' % ex)
+    # Проекты без исходной аннотации получают тот же контур дугами и прямыми.
+    for seg in brace_segments(x, top, bottom, k):
+        pts = [XYZ(a, b, 0) for a, b in seg]
+        curve = (Arc.Create(pts[0], pts[2], pts[1]) if len(pts) == 3
+                 else Line.CreateBound(pts[0], pts[1]))
+        doc.Create.NewDetailCurve(lg, curve)
 
 
 def merge_identical(rows):
     """Одинаковые строки (категория, семейство, тип, марка, наименование) — одна строка."""
     out, seen = [], {}
     for r in rows:
-        k = (r.get('cat') or u'', r.get('family') or u'', r.get('type') or u'',
+        k = (r.get('system_id'), r.get('cat') or u'', r.get('family') or u'', r.get('type') or u'',
              (r.get('mark') or u'').strip().lower(), (r.get('name') or u'').strip().lower())
         m = seen.get(k)
         if m is None:
             m = dict(r)
             m['merged'] = r.get('merged', 1)
+            m['_keys'] = list(r.get('_keys') or [row_key(r)])
             seen[k] = m
             out.append(m)
         else:
             m['merged'] = m.get('merged', 1) + 1
+            m['_keys'].extend(r.get('_keys') or [row_key(r)])
             m['count'] = m.get('count', 0) + r.get('count', 0)
             notes = []
             for x in ((m.get('note') or u''), (r.get('note') or u'')):
@@ -803,10 +796,40 @@ def row_key(r):
     Работает и для строки сканирования (sheet_num), и для строки сборки (sheet).
     """
     try:
-        return u'%d|%d|%s' % (int(r.get('cat_id') or 0), int(r.get('type_id') or 0),
+        return u'%d|%d|%s' % (int(r.get('cat_id') or 0), int(r.get('system_id') or r.get('type_id') or 0),
                               r.get('sheet_num') or r.get('sheet') or u'')
     except Exception:
         return u''
+
+
+def select_rows(boxes, selection, anchor, index, ctrl=False, shift=False):
+    """Select in rendered order, including all source keys of a grouped row."""
+    keys = boxes[index][0]
+    start = next((i for i, box in enumerate(boxes) if anchor in box[0]), None)
+    selected = set(selection) if ctrl else set()
+    if shift and start is not None:
+        for box in boxes[min(start, index):max(start, index) + 1]:
+            selected.update(box[0])
+    else:
+        anchor = keys[0]
+        if ctrl and not selected.isdisjoint(keys):
+            selected.difference_update(keys)
+        else:
+            selected.update(keys)
+    focus = keys[0] if keys[0] in selected else next(
+        (k for box in boxes for k in box[0] if k in selected), None)
+    return selected, anchor if selected else None, focus
+
+
+def move_groups(groups, flags, direction):
+    """Move adjacent selected rows as a block, within one visible section."""
+    items = list(zip(groups, flags))
+    indices = range(1, len(items)) if direction < 0 else range(len(items) - 2, -1, -1)
+    for i in indices:
+        j = i + direction
+        if items[i][1] and not items[j][1]:
+            items[i], items[j] = items[j], items[i]
+    return [group for group, flag in items]
 
 
 def apply_order(rows, keys):
@@ -923,6 +946,37 @@ def _rect_loop(xa, ya, xb, yb):
     return cl
 
 
+def _swatch(doc, view, types, rgb, kind, x, y, radius):
+    """Сплошная заливка. Единственный тип на легенду, цвет только у экземпляра."""
+    from Autodesk.Revit.DB import (FilledRegionType, FilledRegion, FillPatternElement,
+                                   CurveLoop, Arc, Color, OverrideGraphicSettings)
+    from System import Byte
+    if not types:
+        solid = next(fp.Id for fp in FilteredElementCollector(doc).OfClass(FillPatternElement)
+                     if fp.GetFillPattern().IsSolidFill)
+        available = list(FilteredElementCollector(doc).OfClass(FilledRegionType))
+        base = next((t for t in available if t.ForegroundPatternId == solid), None)
+        if base is None:
+            base = available[0].Duplicate(u'db_Легенда_Сплошная_' + unicode(idv(view.Id)))
+            base.ForegroundPatternId = solid
+            base.BackgroundPatternId = ElementId.InvalidElementId
+        types.extend((base.Id, solid))
+    if kind == 'circle':
+        loop = CurveLoop()
+        for start in (0.0, math.pi):
+            loop.Append(Arc.Create(XYZ(x, y, 0), radius, start, start + math.pi, XYZ.BasisX, XYZ.BasisY))
+    else:
+        loop = _rect_loop(x - radius, y + radius, x + radius, y - radius)
+    region = FilledRegion.Create(doc, types[0], view.Id, List[CurveLoop]([loop]))
+    color = Color(Byte(rgb[0]), Byte(rgb[1]), Byte(rgb[2]))
+    ogs = OverrideGraphicSettings()
+    ogs.SetProjectionLineColor(color)
+    ogs.SetSurfaceForegroundPatternId(types[1])
+    ogs.SetSurfaceForegroundPatternColor(color)
+    ogs.SetSurfaceForegroundPatternVisible(True)
+    view.SetElementOverrides(region.Id, ogs)
+
+
 def _gfx_frames(doc, lg, rects, t, errs):
     """Рамки вокруг графов — обычными линиями.
 
@@ -943,51 +997,6 @@ def _gfx_frames(doc, lg, rects, t, errs):
     return n
 
 
-def _filled_type(doc):
-    """Тип заливки проекта — для рамок графов и линий-полос."""
-    try:
-        from Autodesk.Revit.DB import FilledRegionType
-        for x in FilteredElementCollector(doc).OfClass(FilledRegionType):
-            return x
-    except Exception:
-        pass
-    return None
-
-
-def _poly_loop(poly):
-    """Замкнутый контур по списку точек (CurveLoop)."""
-    from Autodesk.Revit.DB import CurveLoop
-    cl = CurveLoop()
-    n = len(poly)
-    for i in range(n):
-        p = poly[i]
-        q = poly[(i + 1) % n]
-        cl.Append(Line.CreateBound(XYZ(p[0], p[1], 0), XYZ(q[0], q[1], 0)))
-    return cl
-
-
-def _band_loop(c1, c2, c3, c4):
-    """Замкнутый контур-полоса по четырём точкам (CurveLoop)."""
-    return _poly_loop((c1, c2, c3, c4))
-
-
-def _band(doc, lg, xa, ya, xb, yb, t, errs):
-    """Линия-полоса — обычной линией.
-
-    db, 07.12.2026 (голосовое в видео): заливок в легенде нет — только линии.
-    """
-    dx, dy = xb - xa, yb - ya
-    if math.sqrt(dx * dx + dy * dy) <= 1e-9:
-        return 0
-    try:
-        doc.Create.NewDetailCurve(lg, Line.CreateBound(XYZ(xa, ya, 0), XYZ(xb, yb, 0)))
-        return 1
-    except Exception as ex:
-        if len(errs) < 8:
-            errs.append(u'полоса: %s' % ex)
-    return 0
-
-
 def _dline(doc, lg, xa, ya, xb, yb, errs):
     """Линия в легенде (DetailCurve) — тонкая, стилем вида.
 
@@ -1001,97 +1010,6 @@ def _dline(doc, lg, xa, ya, xb, yb, errs):
         if len(errs) < 8:
             errs.append(u'линия: %s' % ex)
     return 0
-
-
-def _qbez(p0, c, p1, n):
-    """Точки квадратичной кривой Безье (n отрезков) — аппроксимация штриха скобки."""
-    out = []
-    for i in range(n + 1):
-        t = i / float(n)
-        u = 1.0 - t
-        out.append((u * u * p0[0] + 2 * u * t * c[0] + t * t * p1[0],
-                    u * u * p0[1] + 2 * u * t * c[1] + t * t * p1[1]))
-    return out
-
-
-def brace_points(x_right, y_top, y_bot, w, n=6):
-    """Точки фигурной скобки (ломаная) — по точкам квадратичных кривых Безье.
-
-    Форма — классическая «{»: кончики (верх и низ) и середина справа, выпуклость уходит
-    влево (в сторону графики). x_right — положение кончиков, w — ширина выпуклости,
-    всё в футах модели. Пустой список — размеры не годятся.
-    """
-    h = y_top - y_bot
-    if h <= 0 or w <= 0:
-        return []
-    sx = w / 10.0
-    sy = h / 60.0
-    segs = (((10.0, 0.0), (0.0, 0.0), (0.0, 10.0)),
-            ((0.0, 10.0), (0.0, 20.0), (10.0, 30.0)),
-            ((10.0, 30.0), (0.0, 40.0), (0.0, 50.0)),
-            ((0.0, 50.0), (0.0, 60.0), (10.0, 60.0)))
-    pts = []
-    for p0, c, p1 in segs:
-        q = _qbez(p0, c, p1, n)
-        if pts:
-            q = q[1:]
-        for (x, y) in q:
-            pts.append((x_right + (x - 10.0) * sx, y_top - y * sy))
-    return pts
-
-
-def brace_curve(x_right, y_top, y_bot, w, n=6):
-    """Фигурная скобка собственными кривыми Revit: CurveArray из отрезков по точкам.
-
-    x_right — положение кончиков, w — ширина выпуклости (футы модели). None — не вышло.
-    """
-    from Autodesk.Revit.DB import CurveArray
-    pts = brace_points(x_right, y_top, y_bot, w, n)
-    if not pts:
-        return None
-    ca = CurveArray()
-    for i in range(len(pts) - 1):
-        ca.Append(Line.CreateBound(XYZ(pts[i][0], pts[i][1], 0), XYZ(pts[i + 1][0], pts[i + 1][1], 0)))
-    return ca
-
-
-def _stroke_poly(pts, t):
-    """Контур штриха по ломаной: левая сторона вперёд + правая сторона назад."""
-    n = len(pts)
-    left, right = [], []
-    for i in range(n):
-        if i == 0:
-            dx, dy = pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]
-        elif i == n - 1:
-            dx, dy = pts[-1][0] - pts[-2][0], pts[-1][1] - pts[-2][1]
-        else:
-            dx, dy = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][1] - pts[i - 1][1]
-        L = math.sqrt(dx * dx + dy * dy)
-        if L < 1e-12:
-            dx, dy, L = 1.0, 0.0, 1.0
-        nx, ny = -dy / L * t / 2.0, dx / L * t / 2.0
-        left.append((pts[i][0] + nx, pts[i][1] + ny))
-        right.append((pts[i][0] - nx, pts[i][1] - ny))
-    return left + right[::-1]
-
-
-def _brace_fill(doc, lg, pts, t, errs):
-    """Штрих скобки — обычными линиями (db, 07.12.2026: заливок в легенде нет).
-
-    Имя функции оставлено — на неё ссылается build().
-    """
-    if not pts or len(pts) < 2:
-        return 0
-    n = 0
-    for i in range(len(pts) - 1):
-        try:
-            doc.Create.NewDetailCurve(lg, Line.CreateBound(XYZ(pts[i][0], pts[i][1], 0),
-                                                           XYZ(pts[i + 1][0], pts[i + 1][1], 0)))
-            n += 1
-        except Exception as ex:
-            if len(errs) < 8:
-                errs.append(u'скобка (линии): %s' % ex)
-    return n
 
 
 def _gfx_grid(doc, lg, comps, y0=0.0):
@@ -1169,9 +1087,24 @@ def frame_lines(frames, sec_w, x_gr, x_desc, x_view=None, wv=0.0,
             vx += [x0 + x_gr, x0 + x_desc]                  # границы колонок
             if x_view is not None:
                 vx += [x0 + x_view, x0 + x_view + wv]
-        for xx in vx:
+        for xx in sorted(set(vx)):
             out.append((xx, top, xx, bot))
     return out
+
+
+def apply_display_style(view, opt, errors):
+    wire = opt.get('display_style') == 'Wireframe'
+    style = DisplayStyle.Wireframe if wire else DisplayStyle.HLR
+    try:
+        if view.DisplayStyle != style:
+            view.DisplayStyle = style
+        if view.DisplayStyle == style:
+            return
+        reason = u'вид сохранил прежний стиль'
+    except Exception as ex:
+        reason = unicode(ex)
+    errors.append(u'Визуальный стиль «%s» не применён. %s' %
+                  (u'Каркас' if wire else u'Скрытая линия', reason))
 
 
 def build(doc, rows, opt):
@@ -1186,7 +1119,7 @@ def build(doc, rows, opt):
     frame_outer / lines_h / lines_v (части рамки таблицы: внешняя, горизонтали, вертикали —
     по умолчанию всё включено, как раньше рисовалось целиком),
     w_graf (мм, минимальная ширина колонки графа; 0 — по естественной ширине компонента),
-    gfx_border / gfx_border_w (рамка вокруг графы и её толщина в мм),
+    gfx_border (рамка проекции), swatch (square / circle / model),
     user_order (порядок строк и разделов задаёт инженер, а не сортировка),
     layout ('stack' — разделы столбиком, 'row' — рядом), timing (замер по этапам, по умолчанию вкл.),
     fast_place (расстановка компонентов копией со смещением вместо MoveElement, по умолчанию вкл.;
@@ -1194,7 +1127,7 @@ def build(doc, rows, opt):
     Новые опции (06.12.2026):
     gfx_sep (bool) — вертикальные разделители столбцов проекций (план/фасад/сбоку/3D)
     внутри колонки «Графический вид», на всю высоту графической части блока; толщина —
-    как у линий рамки (gfx_border_w);
+    как у линий рамки;
     pad_text (float, мм на листе, по умолчанию 0) — отступ текста от границы колонки
     в колонках «Описание», «Марка» и «Вид»;
     head_rule (bool) — отдельная горизонтальная черта ПОД шапкой (не горизонтали строк);
@@ -1204,7 +1137,7 @@ def build(doc, rows, opt):
     Вызывать внутри открытой транзакции.
     Возвращает dict(view=…, name=…, placed=n, rows=n, nosym=[…], errors=[…], timing=[(этап, с)],
     place=dict(copy=…, move=…, t_copy=…) — сколько компонентов поставлено копией/перемещением)."""
-    errs, nosym = [], []
+    errs = []
     timing = []
     t_mark = [time.time()]
 
@@ -1221,7 +1154,7 @@ def build(doc, rows, opt):
     if into is not None:
         lg = into
         if not opt.get('gfx_only'):
-            clear_legend(doc, lg)       # превью дописывает в свой вид — не чистим
+            clear_legend(doc, lg, seed.Id if seed is not None else None)
     else:
         lgs = legends(doc)
         if not lgs:
@@ -1270,6 +1203,7 @@ def build(doc, rows, opt):
         lg.DetailLevel = getattr(ViewDetailLevel, opt.get('detail') or 'Fine')
     except Exception:
         pass
+    apply_display_style(lg, opt, errs)
     tt_id = None
     for n, i in text_types(doc):
         if n == opt.get('text_type'):
@@ -1282,6 +1216,19 @@ def build(doc, rows, opt):
     if tt_id is None:
         tt_id = doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType)
 
+    result = layout(rows, opt, S, doc, lg, seed, tt_id, errs, timing, mark)
+    if into is not None and not opt.get('gfx_only') and seed is not None:
+        if not result['placed'] or result['nosym']:
+            raise Exception(u'Не удалось заменить компоненты. Изменения отменены.')
+        if seed.OwnerViewId == lg.Id:
+            doc.Delete(seed.Id)
+    return result
+
+
+def layout(rows, opt, S, doc=None, lg=None, seed=None, tt_id=None, errs=None,
+           timing=None, mark=lambda name: None, preview=None):
+    """Единая раскладка. Для предпросмотра документ и вид не передаются."""
+    nosym = []
     k = S / FT                       # 1 мм листа → футы модели
     pad = 2.0 * k
     default_views = [int(v) for v in (opt.get('views') or [PROJ_PLAN])]
@@ -1304,7 +1251,7 @@ def build(doc, rows, opt):
         pad_text = float(opt.get('pad_text') or 0.0)   # отступ текста от границы колонки, мм на листе
     except Exception:
         pad_text = 0.0
-    pad_x = pad_text * k                          # отпуск в футах модели (1 мм листа = k футов)
+    pad_x = (max(0.0, pad_text) + (1.0 if opt.get('grid') else 0.0)) * k                          # отпуск в футах модели (1 мм листа = k футов)
     # ---- разделы: режим выбирает инженер (без разделов / по словам / как ведомость) --
     # opt['plan'] — готовый план разделов (предпросмотр передаёт свой, чтобы порядок
     # строк черновика и предпросмотра совпадал); без него — как раньше
@@ -1326,7 +1273,14 @@ def build(doc, rows, opt):
     nsec = len(sections)
 
     # ---- направления по строкам: план → средние → 3D (как в эталоне) --------
+    swatch = opt.get('swatch', 'square')
+    if swatch == 'model' and any(r.get('rgb') and r['type_id'] < 0 for r in rows):
+        raise ValueError(u'Нет подходящего типа воздуховода или трубы. Выберите квадрат или круг.')
+    region_types = []
+
     def row_dirs(r):
+        if r.get('rgb') and swatch != 'model':
+            return []
         vs = r.get('views') or default_views
         vs = [int(v) for v in vs]
         plan = [v for v in vs if v == PROJ_PLAN]
@@ -1335,6 +1289,7 @@ def build(doc, rows, opt):
         return plan + mid + three
 
     dirs = [row_dirs(r) for r in rows]
+    has_plan = any(PROJ_PLAN in d for d in dirs)
     max_mid = 0
     has3d = False
     for d in dirs:
@@ -1342,25 +1297,33 @@ def build(doc, rows, opt):
         max_mid = max(max_mid, len(mid))
         if PROJ_3D in d:
             has3d = True
-    ncols = 1 + max_mid + (1 if has3d else 0)
+    ncols = max(1, int(has_plan) + max_mid + (1 if has3d else 0))
+
+    # Подписанная графа закреплена за одним направлением даже при разных наборах в строках.
+    captions = {-8: u'На плане', -7: u'Спереди', -6: u'Сзади',
+                -10: u'Слева', -9: u'Справа', -3: u'3D'}
+    named = bool(opt.get('head', True) and opt.get('projection_titles'))
+    columns = []
+    if named:
+        used = set(cv for directions in dirs for cv in directions)
+        columns = [cv for cv in (-8, -7, -6, -10, -9, -3) if cv in used]
+        if any(not directions for directions in dirs):
+            columns.append(None)   # цветовые образцы не являются проекциями
+        ncols = max(1, len(columns))
 
     # ---- разделы: рисуем только непустые -------------------------------------
     active = [s for s in range(nsec) if sec_rows.get(s)]
 
-    # ---- скобки: только своими линиями ---------------------------------------
-    # db, 07.12.2026 (голосовое в видео): «элементы узлов» — аннотационное семейство
-    # «ТипАн_Фигурная скобка» — в легенде не используем. Скобка рисуется линиями.
-    brace_sym = None
-    bk = bc = bth = 0.0
-
     def slots_of(d):
         """Направление → номер колонки: план — 1-я, средние — по порядку, 3D — последняя."""
+        if named:
+            return [(cv, columns.index(cv)) for cv in d if cv in columns]
         res = []
         if PROJ_PLAN in d:
             res.append((PROJ_PLAN, 0))
         mid = [v for v in d if v != PROJ_PLAN and v != PROJ_3D]
         for i, v in enumerate(mid):
-            res.append((v, 1 + i))
+            res.append((v, int(has_plan) + i))
         if PROJ_3D in d:
             res.append((PROJ_3D, ncols - 1))
         return res
@@ -1398,7 +1361,9 @@ def build(doc, rows, opt):
         for cv, slot in slots_of(dirs[i]):
             c = None
             key = (r['type_id'], cv)
-            if seed is not None and key not in refused:
+            if preview is not None:
+                c = preview.component(r, cv)
+            elif seed is not None and key not in refused:
                 try:
                     if key in done:
                         c = _copy_same(doc, done[key])
@@ -1429,7 +1394,7 @@ def build(doc, rows, opt):
                         master = c
             row[slot] = c
             adir = cv
-            if c is not None:
+            if c is not None and preview is None:
                 try:
                     pv = c.get_Parameter(BuiltInParameter.LEGEND_COMPONENT_VIEW)
                     if pv is not None and pv.HasValue:
@@ -1437,14 +1402,15 @@ def build(doc, rows, opt):
                 except Exception:
                     adir = cv
             crow.append([slot, cv, adir, c])   # список, а не кортеж: расстановка подменяет элемент на копию
-        if seed is None or not any(row):
+        if dirs[i] and not any(row):
             nosym.append(r.get('name') or u'')
         comps.append(row)
         comp_map.append(crow)
-    doc.Regenerate()
+    if preview is None:
+        doc.Regenerate()
     mark(u'компоненты')
 
-    if opt.get('gfx_only'):
+    if preview is None and opt.get('gfx_only'):
         # ---- только графика (превью): без текстов, рамок и скобок -------------
         # Компоненты созданы тем же кодом, что и в итоговой легенде, значит картинка
         # в превью — ровно та, что попадёт в легенду.
@@ -1461,6 +1427,8 @@ def build(doc, rows, opt):
     def size(el):
         if el is None:
             return (0.0, 0.0, None)
+        if preview is not None:
+            return el[0], el[1], None
         key = idv(el.Id)
         if key in _cache:
             return _cache[key]
@@ -1475,20 +1443,24 @@ def build(doc, rows, opt):
         for row in comps:
             if row[j] is not None:
                 w = max(w, size(row[j])[0])
+        if j == ncols - 1 and any(not d for d in dirs):
+            w = max(w, 6 * k)
         cw = w + 2 * pad
         if w_graf > 0:
             cw = max(cw, w_graf * k)      # «Ширина графа»: колонка не уже заданного, компонент — по центру
+        if named:
+            cw = max(cw, 18.0 * k)
         colw.append(cw)
     x_gr = sum(colw)                 # ширина графической части
     wm = w_mark * k                  # колонка марки
     wd = w_desc * k                  # колонка описания
     # зазор между графикой и текстом — там стоит фигурная скобка; зазор шире
     # прежнего 1 мм, чтобы скобка не слипалась с вертикалью рамки таблицы
-    gap_b = ((bth + 3.0 * k) if (bk and bth) else 3.0 * k)
+    gap_b = (7.0 if g_of else 0.0) * k
     if view_col:
         x_view = x_gr + gap_b        # левая граница колонки «Вид»
         wv = w_view * k
-        x_mark = x_view + wv + 1.0 * k
+        x_mark = x_view + wv
     else:
         x_view = None
         wv = 0.0
@@ -1497,7 +1469,7 @@ def build(doc, rows, opt):
     # ---- отступ текста от границы колонки (opt['pad_text'], мм на листе) ----
     def _eff(w):
         """Ширина колонки под отступ: если отступ не влезает — колонка остаётся как есть."""
-        return (w - pad_x) if (pad_x > 0 and w - pad_x > 0) else w
+        return (w - 2 * pad_x) if (pad_x > 0 and w - 2 * pad_x > 0) else w
     wd_e, wm_e, wv_e = _eff(wd), _eff(wm), _eff(wv)
     p_desc = pad_x if wd_e < wd else 0.0
     p_mark = pad_x if wm_e < wm else 0.0
@@ -1550,6 +1522,9 @@ def build(doc, rows, opt):
 
     def mk(w_model, text, align=None):
         n = _Note(text, w_model, align)
+        if preview is not None:
+            n.bb = preview.measure(n)
+            return n
         pending.append(n)
         try:
             n.id = note_create(text, w_model, align, XYZ(0, 0, 0)).Id
@@ -1559,78 +1534,43 @@ def build(doc, rows, opt):
         return n
 
     descs, marks = [], []
-    gfirst = {}
+    # Скрываем только полные повторы. Разные марки и примечания остаются в своих строках.
+    skip_desc, skip_mark = set(), set()
     for gk, idxs in groups:
-        if len(idxs) > 1:
-            gfirst[idxs[0]] = gk
+        if len(set((rows[j].get('name'), rows[j].get('note')) for j in idxs)) == 1:
+            skip_desc.update(idxs[1:])
+        if len(set(rows[j].get('mark') for j in idxs)) == 1:
+            skip_mark.update(idxs[1:])
     for i, r in enumerate(rows):
         name = (r.get('name') or u'—').strip()
         note = (r.get('note') or u'').strip()
-        if i in gfirst:
-            fam = _fam_of(name)
-            descs.append(mk(wd_e, (fam or name) + (u'\n(' + note + u')' if note else u'')))
-        elif i in g_of:
-            descs.append(None)          # описание группы — на первой строке группы
-        else:
-            descs.append(mk(wd_e, name + (u'\n(' + note + u')' if note else u'')))
+        descs.append(None if i in skip_desc else mk(wd_e, name + (u'\n(' + note + u')' if note else u'')))
         mval = (r.get('mark') or u'').strip()
-        marks.append(mk(wm_e, mval) if (mval and i not in g_of) else None)
+        marks.append(mk(wm_e, mval) if mval and i not in skip_mark else None)
     # ---- название вида: колонка «Вид» и/или заголовок над графикой ---------
     vnotes, vheads = [], []
     for r in rows:
         vt = (r.get('view_text') or u'').strip() or u'—'
         vnotes.append(mk(wv_e, vt) if (view_col and wv > 0) else None)
         vheads.append(mk(x_gr, vt, HorizontalTextAlignment.Center) if view_head else None)
-    # ---- где стоит описание группы (инженер: в строку предыдущей записи) ----
-    #      описание группы переносится на строку над группой — туда же, где стоял
-    #      текст предыдущей графы; если там уже есть своё описание (предыдущая
-    #      запись не из группы) — описание остаётся на первой строке группы.
-    gdesc_row = {}
-    for gk, idxs in groups:
-        if len(idxs) < 2:
-            continue
-        i0 = idxs[0]
-        prev = i0 - 1
-        if GROUP_DESC_PLACE == u'prev' and prev >= 0 and descs[prev] is None \
-                and sec_of_row.get(prev) == sec_of_row.get(i0):
-            gdesc_row[i0] = prev
-        else:
-            gdesc_row[i0] = i0
-    gdesc_extra = {}                   # строка -> описания групп, вставшие на её линию
-    for gk, idxs in groups:
-        if len(idxs) < 2:
-            continue
-        i0 = idxs[0]
-        tgt = gdesc_row.get(i0, i0)
-        if tgt != i0 and descs[i0] is not None:
-            gdesc_extra.setdefault(tgt, []).append(descs[i0])
-    glabels = {}
-    for gk, idxs in (groups if brackets else []):
-        if len(idxs) < 2:
-            continue
-        lab = (rows[idxs[0]].get('mark') or u'').strip()
-        if len(lab) > 4:
-            lab = lab[:4]
-        lab = (lab + u'…') if lab else (rows[idxs[0]].get('name') or u'').strip()[:13] + u'…'
-        glabels[gk] = mk(wm_e, lab)
-    titles, hgr, hds, hvw = {}, {}, {}, {}
-    head_gr = head_ds = head_vw = None
+    titles, hgr, hds, hvw, hmark = {}, {}, {}, {}, {}
     for s in active:
         if sections[s][0]:
             titles[s] = mk(sec_w, sections[s][0], HorizontalTextAlignment.Center)
-        if opt.get('head', True) and not stack:
-            hgr[s] = mk(x_gr, u'Графический вид', HorizontalTextAlignment.Center)
+        if opt.get('head', True):
+            hmark[s] = mk(wm, u'Марка', HorizontalTextAlignment.Center)
+            if named:
+                hgr[s] = [mk(colw[j], captions.get(cv, u'Цвет'), HorizontalTextAlignment.Center)
+                          for j, cv in enumerate(columns)]
+            else:
+                hgr[s] = [mk(x_gr, u'Графический вид', HorizontalTextAlignment.Center)]
             hds[s] = mk(wd, u'Описание', HorizontalTextAlignment.Center)
             if view_col:
                 hvw[s] = mk(wv, u'Вид', HorizontalTextAlignment.Center)
-    if opt.get('head', True) and stack:        # столбиком — шапка одна на всю таблицу
-        head_gr = mk(x_gr, u'Графический вид', HorizontalTextAlignment.Center)
-        head_ds = mk(wd, u'Описание', HorizontalTextAlignment.Center)
-        if view_col:
-            head_vw = mk(wv, u'Вид', HorizontalTextAlignment.Center)
     # заголовок легенды — только при opt['show_title'] и непустом opt['title']
-    main_title = mk(x_right, opt['title']) if (show_title and opt.get('title')) else None
-    doc.Regenerate()
+    main_title = mk(x_right, opt['title'], HorizontalTextAlignment.Center) if (show_title and opt.get('title')) else None
+    if preview is None:
+        doc.Regenerate()
     probes = []
     for n in pending:
         if n.id is None:
@@ -1639,12 +1579,15 @@ def build(doc, rows, opt):
         n.bb = _bb(el, lg) if el is not None else None
         probes.append(n.id)
         n.id = None
-    _drop(doc, probes, errs, u'пробные тексты')
+    if probes:
+        _drop(doc, probes, errs, u'пробные тексты')
     mark(u'тексты')
 
     # ---- 3) расстановка ----------------------------------------------------
-    def note_at(n, pos):
-        """Создать заметку сразу в конечной точке; если Revit не взял — как раньше: (0,0,0) + MoveElement."""
+    def note_at(n, x, y):
+        if preview is not None:
+            return preview.text(n, x, y)
+        pos = XYZ(x, y, 0)
         try:
             note_create(n.text, n.w_model, n.align, pos)
         except Exception as ex:
@@ -1664,14 +1607,14 @@ def build(doc, rows, opt):
             return
         tx = (center_x - (b[0] + b[2]) / 2.0) if center_x is not None else (x + pad - b[0])
         ty = (ytop - h_row / 2.0) - (b[1] + b[3]) / 2.0
-        note_at(n, XYZ(tx, ty, 0))
+        note_at(n, tx, ty)
 
     def put_top(n, x, ytop):
         """Текст верхней границей в ytop."""
         b = n.bb
         if b is None:
             return
-        note_at(n, XYZ(x - b[0], ytop - b[3], 0))
+        note_at(n, x - b[0], ytop - b[3])
 
     stale = []                               # оригиналы компонентов в (0,0,0) — удаляем пачкой после расстановки
     fp = dict(on=bool(opt.get('fast_place', True)), t=None, copy=0, move=0)
@@ -1683,6 +1626,9 @@ def build(doc, rows, opt):
         Если копия оказалась дороже перемещения (замер на второй копии), дальше возвращаемся
         к MoveElement. Возвращает элемент, который стоит на месте.
         """
+        if preview is not None:
+            preview.draw_component(c, center_x, ytop - h_row / 2.0)
+            return c
         w, h, b = size(c)
         if b is None:
             return c
@@ -1736,30 +1682,24 @@ def build(doc, rows, opt):
         y0 = -(th + 2 * pad)
 
     ys = y0
-    if head_gr is not None:                  # столбиком: шапка одна, сразу под заголовком легенды
-        hh = max(head_gr.h(), head_ds.h(), (head_vw.h() if head_vw is not None else 0.0)) + 2 * pad
-        put(head_gr, 0.0, ys, hh, center_x=x_gr / 2.0)
-        put(head_ds, x_desc, ys, hh, center_x=x_desc + wd / 2.0)
-        if head_vw is not None:
-            put(head_vw, x_view, ys, hh, center_x=x_view + wv / 2.0)
-        ys -= hh
-        if head_rule:                        # отдельная черта ПОД шапкой (не горизонталь строк)
-            head_rules.append((0.0, ys, sec_w, ys))
-    hlines = [0.0] if stack else []          # столбиком: верх всей таблицы — по заголовку легенды
-
     for s in active:
         x0 = sec_x[s]
         if not stack:
             ys = y0
-            hlines = [y0]
         if s in titles:
-            th = titles[s].h()
-            put_top(titles[s], x0, ys)
-            ys -= th + 2 * pad
-            hlines.append(ys)
+            th = titles[s].h() + 2 * pad
+            put(titles[s], x0, ys, th, center_x=x0 + sec_w / 2.0)
+            ys -= th
+        table_top = ys
+        hlines = [ys]
         if s in hgr:
-            hh = max(hgr[s].h(), hds[s].h(), (hvw[s].h() if s in hvw else 0.0)) + 2 * pad
-            put(hgr[s], x0, ys, hh, center_x=x0 + x_gr / 2.0)
+            hh = max([n.h() for n in hgr[s]] + [hds[s].h(), hmark[s].h(),
+                     hvw[s].h() if s in hvw else 0.0]) + 2 * pad
+            hx = x0
+            for note, span in zip(hgr[s], colw if named else [x_gr]):
+                put(note, hx, ys, hh, center_x=hx + span / 2.0)
+                hx += span
+            put(hmark[s], x0 + x_mark, ys, hh, center_x=x0 + x_mark + wm / 2.0)
             put(hds[s], x0 + x_desc, ys, hh, center_x=x0 + x_desc + wd / 2.0)
             if s in hvw:
                 put(hvw[s], x0 + x_view, ys, hh, center_x=x0 + x_view + wv / 2.0)
@@ -1771,8 +1711,10 @@ def build(doc, rows, opt):
         gfx_top_s = None
         for i in sec_rows.get(s, []):
             if gfx_top_s is None:
-                gfx_top_s = ys            # верх графической части блока
-            hr = 2 * pad
+                gfx_top_s = table_top if named else ys
+            hr = 8.0 * k if i in g_of else 2 * pad
+            if not dirs[i]:
+                hr = max(hr, 10 * k)
             vh = 0.0
             if vheads[i] is not None:            # заголовок над графикой — своя полоса
                 vh = vheads[i].h() + pad
@@ -1782,7 +1724,7 @@ def build(doc, rows, opt):
                     hr = max(hr, size(c)[1] + 2 * pad)
             # тексты, которые стоят ИМЕННО на этой строке
             here = []
-            if descs[i] is not None and gdesc_row.get(i, i) == i:
+            if descs[i] is not None:
                 here.append(descs[i])
             if marks[i] is not None:
                 here.append(marks[i])
@@ -1790,10 +1732,18 @@ def build(doc, rows, opt):
                 here.append(vnotes[i])
             for t in here:
                 hr = max(hr, t.h() + 2 * pad)
-            for t in gdesc_extra.get(i, []):     # описание группы, вставшее на эту строку
-                hr = max(hr, t.h() + 2 * pad)
+            if rows[i].get('rgb') and preview is not None:
+                preview.anchors.append(preview.point(x0 + x_gr - colw[-1] / 2, ys))
+            if not dirs[i]:
+                cx = x0 + x_gr - colw[-1] / 2
+                cy = ys - hr / 2
+                if preview is None:
+                    _swatch(doc, lg, region_types, rows[i]['rgb'], swatch, cx, cy, 3 * k)
+                else:
+                    preview.swatch(rows[i]['rgb'], swatch, cx, cy, 3 * k)
+                placed += 1
             if border:
-                for cv, slot in slots_of(dirs[i]):
+                for cv, slot in (slots_of(dirs[i]) or [(None, ncols - 1)]):
                     x = x0 + sum(colw[:slot])
                     gfx_frames.append((x, ys, x + colw[slot], ys - hr))
             for j, c in enumerate(comps[i]):
@@ -1805,19 +1755,24 @@ def build(doc, rows, opt):
                         for rec in comp_map[i]:
                             if rec[0] == j:
                                 rec[3] = c2
+                    if preview is None and rows[i].get('rgb'):
+                        from Autodesk.Revit.DB import Color, OverrideGraphicSettings
+                        from System import Byte
+                        rgb = rows[i]['rgb']
+                        color = Color(Byte(rgb[0]), Byte(rgb[1]), Byte(rgb[2]))
+                        ogs = OverrideGraphicSettings()
+                        ogs.SetProjectionLineColor(color)
+                        ogs.SetCutLineColor(color)
+                        lg.SetElementOverrides(c2.Id, ogs)
                     placed += 1
-            if descs[i] is not None:
-                ytop = ys
-                tgt = gdesc_row.get(i, i)
-                if tgt != i and tgt in row_top:
-                    ytop = row_top[tgt]     # описание группы — на строке предыдущей записи
-                put_top(descs[i], x0 + x_desc + p_desc, ytop)
-            if marks[i] is not None:
-                put_top(marks[i], x0 + x_mark + p_mark, ys)
-            if vnotes[i] is not None and x_view is not None:
-                put_top(vnotes[i], x0 + x_view + p_view, ys)
+            for note, offset in ((descs[i], x_desc + p_desc), (marks[i], x_mark + p_mark),
+                                 (vnotes[i], (x_view or 0) + p_view)):
+                if note is not None:
+                    put_top(note, x0 + offset, ys - (hr - note.h()) / 2)
             if vheads[i] is not None:
                 put_top(vheads[i], x0, ys)
+            if preview is not None:
+                preview.register_row(rows[i].get('_keys') or [row_key(rows[i])], x0, ys, sec_w, hr)
             row_top[i] = ys
             row_bot[i] = ys - hr
             ys -= hr
@@ -1834,19 +1789,18 @@ def build(doc, rows, opt):
                     continue               # пустой столбец — границы совпали
                 last_x = xx
                 gfx_seps.append((xx, gfx_top_s, ys))
-        if not stack:
-            frames.append((x0, y0, ys, hlines))
-    if stack:
-        frames.append((0.0, 0.0, ys, hlines))
+        frames.append((x0, table_top, ys, hlines))
+        if stack:
+            ys -= pad
     mark(u'расстановка')
-    if border and gfx_frames:                 # границы графов — по контуру ячейки, толщина в мм
+    if preview is None and border and gfx_frames:                 # границы графов — по контуру ячейки, толщина в мм
         _gfx_frames(doc, lg, gfx_frames, border_w * k, errs)
         mark(u'рамки графов')
-    if head_rules:                            # черта под шапкой — линия, а не заливка
+    if preview is None and head_rules:                            # черта под шапкой — линия, а не заливка
         for seg in head_rules:
             _dline(doc, lg, seg[0], seg[1], seg[2], seg[3], errs)
         mark(u'черта шапки')
-    if gfx_seps:                              # разделители столбцов проекций — линиями
+    if preview is None and gfx_seps:                              # разделители столбцов проекций — линиями
         for seg in gfx_seps:
             _dline(doc, lg, seg[0], seg[1], seg[0], seg[2], errs)
         mark(u'разделители проекций')
@@ -1855,62 +1809,23 @@ def build(doc, rows, opt):
     mark(u'чистка')
 
     # ---- 4) фигурные скобки группировки однотипных -------------------------
-    #        Скобка нужна ВСЕГДА: есть семейство «ТипАн_Фигурная скобка» — экземпляр
-    #        с калибровкой длины по «Ширине», нет — собственные кривые Revit (ломаная
-    #        по точкам). Прежде скобок не было видно: при найденном семействе, но
-    #        неудачном перемещении (габариты не читаются) экземпляр оставался в (0,0,0),
-    #        а запасной путь с прямыми линиями при этом не срабатывал.
-    if brackets:
-        done_br = set()                   # группы, у которых скобка уже нарисована
-
-        def _br_target(gk, idxs):
-            """(раздел, верх, низ) группы скобок; None — группа не годится."""
-            if len(idxs) < 2 or gk not in glabels:
-                return None
-            secs = set(sec_of_row[i] for i in idxs)
-            if len(secs) != 1:
-                return None
-            s = list(secs)[0]
-            return (s, row_top[idxs[0]], row_bot[idxs[-1]])
-
-        # ---- скобка — своими кривыми (линиями) ---------------------------------
+    brace_gaps = {}
+    if g_of:
+        sym = brace_symbol(doc) if preview is None else None
         for gk, idxs in groups:
-            if gk in done_br:
+            if len(idxs) < 2:
                 continue
-            t = _br_target(gk, idxs)
-            if t is None:
-                continue
-            s, yt, yb = t
-            x_r = sec_x[s] + x_gr + gap_b - 0.5 * k    # кончики скобки — у текста
-            w = 0.55 * gap_b                           # выпуклость — в сторону графики
-            ok = 0
-            err_curve = None
-            try:                                       # свои кривые Revit — линии
-                ca = brace_curve(x_r, yt, yb, w)
-                if ca is None:
-                    raise Exception(u'пустая кривая')
-                doc.Create.NewDetailCurve(lg, ca)
-                ok = 1
-            except Exception as ex:
-                err_curve = u'скобки (свои кривые): %s' % ex
-            if not ok:                                  # запасной путь — та же ломаная линиями
-                if _brace_fill(doc, lg, brace_points(x_r, yt, yb, w), border_w * k, errs):
-                    ok = 1
-            if not ok:                                  # последний шанс — прямая линия
-                if _band(doc, lg, x_r, yt, x_r, yb, border_w * k, errs):
-                    ok = 1
-            if ok:
-                done_br.add(gk)
-            elif len(errs) < 8:
-                errs.append(err_curve or u'скобки: не нарисовалась (группа %s)' % gk)
-        # ---- подписи групп — в колонке марки (всегда) ------------------------
-        for gk, idxs in groups:
-            t = _br_target(gk, idxs)
-            if t is None:
-                continue
-            s, yt, yb = t
-            put_top(glabels[gk], sec_x[s] + x_mark + p_mark, (yt + yb) / 2.0 + glabels[gk].h() / 2.0)
-
+            x0 = sec_x[sec_of_row[idxs[0]]]
+            x = x0 + x_gr + k
+            top = row_top[idxs[0]] - k
+            bottom = row_bot[idxs[-1]] + k
+            for i in idxs[:-1]:
+                brace_gaps[x0, row_bot[i]] = (x0 + x_gr, x0 + x_gr + gap_b)
+            if preview is not None:
+                for segment in brace_segments(x, top, bottom, k):
+                    preview.segment(segment)
+            else:
+                place_brace(doc, lg, sym, x, top, bottom, k, errs)
     mark(u'скобки')
     # ---- рамка таблицы -----------------------------------------------------
     # Рамка сплошная: вертикали — от верха блока до низа последней строки, горизонтали —
@@ -1919,6 +1834,8 @@ def build(doc, rows, opt):
     # Три флага (05.12.2026): внешняя рамка, внутренние горизонтали, внутренние вертикали.
     if opt.get('grid', False):
         def ln2(xa, ya, xb2, yb2):
+            if preview is not None:
+                return preview.line(xa, ya, xb2, yb2)
             try:
                 doc.Create.NewDetailCurve(lg, Line.CreateBound(XYZ(xa, ya, 0), XYZ(xb2, yb2, 0)))
             except Exception as ex:
@@ -1928,8 +1845,21 @@ def build(doc, rows, opt):
                                bool(opt.get('frame_outer', True)),
                                bool(opt.get('lines_h', True)),
                                bool(opt.get('lines_v', True))):
-            ln2(seg[0], seg[1], seg[2], seg[3])
+            cut = brace_gaps.get((seg[0], seg[1])) if seg[1] == seg[3] else None
+            if cut:
+                ln2(seg[0], seg[1], cut[0], seg[3])
+                ln2(cut[1], seg[1], seg[2], seg[3])
+            else:
+                ln2(*seg)
     mark(u'рамка')
+    if preview is not None:
+        for xa, ya, xb, yb in gfx_frames:
+            preview.polyline([(xa, ya), (xb, ya), (xb, yb), (xa, yb), (xa, ya)])
+        for x, y, bottom in gfx_seps:
+            preview.line(x, y, x, bottom)
+        for seg in head_rules:
+            preview.line(*seg)
+        return preview.finish(x_right, -min(f[2] for f in frames))
 
     doc.Regenerate()
     return dict(view=lg, name=lg.Name, placed=placed, nosym=nosym, errors=errs, rows=len(rows),
@@ -1944,7 +1874,7 @@ def build(doc, rows, opt):
 # в unknown (окно такие поля не трогает и пишет о них в статусе).
 
 # подписи колонок, которые пишет build() — по ним находится шапка таблицы
-HEAD_TEXTS = (u'Графический вид', u'Описание', u'Вид')
+HEAD_TEXTS = (u'Графический вид', u'Описание', u'Вид', u'Марка')
 # отступ текста от границы строки в build(): pad = 2.0 * k (2 мм листа в футах модели)
 NOTE_PAD_MM = 2.0
 
@@ -2070,6 +2000,11 @@ def read_legend_settings(doc, lg):
     keys = (u'show_title', u'title_raw', u'gfx_sep', u'head_rule', u'pad_text')
     out = dict(c={}, unknown=[])
     try:
+        if lg.DisplayStyle in (DisplayStyle.Wireframe, DisplayStyle.HLR):
+            out['c']['display_style'] = 'Wireframe' if lg.DisplayStyle == DisplayStyle.Wireframe else 'HLR'
+    except Exception:
+        pass
+    try:
         S = int(lg.Scale)
     except Exception:
         S = 0
@@ -2110,6 +2045,12 @@ def read_legend_settings(doc, lg):
     hor = [s for s in segs if s[0] == 'h']
     ver = [s for s in segs if s[0] == 'v']
     c, unk = out['c'], out['unknown']
+    if heads:
+        labels = (u'На плане', u'Спереди', u'Сзади', u'Слева', u'Справа', u'3D', u'Цвет')
+        graphic = [n for n in notes if (n['text'] or u'').strip() in labels
+                   and any(abs(sum(n['bb'][1::2]) - sum(h['bb'][1::2])) < k for h in heads)]
+        c['projection_titles'] = bool(graphic)
+        heads.extend(graphic)
     if not heads and not hor:        # ни шапки, ни рамки — это не наша таблица, гадать нельзя
         out['unknown'] = list(keys)
         return out
@@ -2119,7 +2060,10 @@ def read_legend_settings(doc, lg):
     cand = [n for n in notes if n['bb'][3] >= top - 1e-6]
     cand.sort(key=lambda n: (n['bb'][0], -n['bb'][3]))
     first = cand[0]
-    if (first['text'] or u'').strip() in HEAD_TEXTS:
+    first_text = (first['text'] or u'').strip()
+    section_label = (first_text in (u'ВЕНТИЛЯЦИЯ', u'КОНДИЦИОНИРОВАНИЕ') or
+                     any(first_text.startswith(label + u': ') for label, key in GROUP_FIELDS))
+    if first in heads or section_label:
         c['show_title'] = False      # выше шапки ничего нет — заголовка не было
     elif heads:
         if any(h['bb'][3] > first['bb'][3] + 1e-6 for h in heads):
