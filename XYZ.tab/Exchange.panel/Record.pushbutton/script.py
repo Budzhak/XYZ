@@ -2,59 +2,90 @@
 """Запись — запуск XYZ Записи (запись экрана со звуком) прямо из Revit.
 
 Ищет программу: <XYZ.extension>\\bin\\XYZ Запись, %LOCALAPPDATA%\\XYZ\\Record.
-Нет — скачивает портативный архив с GitHub (Budzhak/XYZ-Record) в %LOCALAPPDATA%\\XYZ\\Record
-и запускает. Shift+щелчок — открыть папку программы.
+При необходимости предлагает скачать портативную версию рядом с прежней. Shift+щелчок — открыть папку программы.
 """
 import os
+import shutil
+import tempfile
 import clr
 clr.AddReference('System')
 clr.AddReference('System.IO.Compression')
 clr.AddReference('System.IO.Compression.FileSystem')
-from System.Diagnostics import Process, ProcessStartInfo
+from System.Diagnostics import FileVersionInfo, Process, ProcessStartInfo
 from System.Net import WebClient, ServicePointManager, SecurityProtocolType
 from System.IO.Compression import ZipFile
+from System.IO import File
+from System.Security.Cryptography import SHA256
+from System import BitConverter
 
 __title__ = 'Запись'
 EXE = u'XYZ Запись.exe'
-ZIP_URL = u'https://github.com/Budzhak/XYZ-Record/raw/main/XYZ-Record_portable_v19.10.zip'
 REPO_URL = u'https://github.com/Budzhak/XYZ-Record'
+VERSION = (19, 18)
+TAG = u'v%d.%d' % VERSION
+ZIP_URL = REPO_URL + u'/raw/main/XYZ-Record_portable_%s.zip' % TAG
+ZIP_SHA256 = '23115013525F884A6D4148A5E3AF3D3810B1AF9B34F84EF744C21087D0E3D600'
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXT = os.path.abspath(os.path.join(HERE, u'..', u'..', u'..'))
 LOCAL = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), u'XYZ', u'Record')
 
 
+def version(path):
+    try:
+        info = FileVersionInfo.GetVersionInfo(path)
+        return info.FileMajorPart, info.FileMinorPart
+    except Exception:
+        return (0, 0)
+
+
 def find_exe():
+    candidates = []
     for root in (os.path.join(EXT, u'bin', u'XYZ Запись'), LOCAL):
         if not os.path.isdir(root):
             continue
-        for d, _subs, files in os.walk(root):
+        for d, subs, files in os.walk(root):
+            subs[:] = [name for name in subs if not name.startswith(u'.install-')]
             if EXE in files:
-                return os.path.join(d, EXE)
-    return None
+                candidates.append(os.path.join(d, EXE))
+    return max(candidates, key=version) if candidates else None
 
 
-def download():
+def download(previous):
     import xyz_forms as forms
-    if not forms.alert(u'XYZ Запись не найдена на этом компьютере.\n\nСкачать портативную версию с GitHub '
-                       u'(около 30 МБ) в\n%s ?' % LOCAL, title=__title__, yes=True, no=True):
-        return None
-    if not os.path.isdir(LOCAL):
-        os.makedirs(LOCAL)
-    zp = os.path.join(LOCAL, u'XYZ-Record_portable.zip')
+    prompt = (u'Доступно обновление XYZ Записи. В «Обрезать» теперь можно смотреть видео без звука.'
+              if previous else u'XYZ Запись не найдена на этом компьютере.')
+    if not forms.alert(prompt + u'\n\nСкачать %s с GitHub (около 30 МБ) в\n%s?' % (TAG, LOCAL),
+                       title=__title__, yes=True, no=True):
+        return previous
+    stage = None
     try:
+        if not os.path.isdir(LOCAL):
+            os.makedirs(LOCAL)
+        stage = tempfile.mkdtemp(prefix=u'.install-', dir=LOCAL)
+        zp = os.path.join(stage, u'XYZ-Record_portable.zip')
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12
-        WebClient().DownloadFile(ZIP_URL, zp)
-        ZipFile.ExtractToDirectory(zp, LOCAL)
+        with WebClient() as client:
+            client.DownloadFile(ZIP_URL, zp)
+        with File.OpenRead(zp) as stream, SHA256.Create() as sha:
+            digest = BitConverter.ToString(sha.ComputeHash(stream)).replace('-', '')
+        if digest != ZIP_SHA256:
+            raise ValueError(u'Контрольная сумма архива не совпадает.')
+        ZipFile.ExtractToDirectory(zp, stage)
+        folder = os.path.join(stage, u'XYZ Запись')
+        if version(os.path.join(folder, EXE)) != VERSION:
+            raise ValueError(u'В архиве отсутствует нужная версия программы.')
+        # Установка рядом со старой копией. Открытый EXE и настройки пользователя не меняются.
+        dest = os.path.join(LOCAL, TAG)
+        os.rename(folder, dest)
+        return os.path.join(dest, EXE)
     except Exception as e:
-        forms.alert(u'Скачать не вышло: %s\n\nСкачайте архив вручную: %s' % (e, REPO_URL), title=__title__)
-        return None
+        forms.alert(u'Не удалось установить %s: %s\n\nОткрыть страницу загрузки можно по адресу %s'
+                    % (TAG, e, REPO_URL), title=__title__)
+        return previous
     finally:
-        try:
-            os.remove(zp)
-        except Exception:
-            pass
-    return find_exe()
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def main():
@@ -66,8 +97,8 @@ def main():
             os.makedirs(folder)
         Process.Start(u'explorer.exe', u'"%s"' % folder)
         return
-    if not exe:
-        exe = download()
+    if not exe or version(exe) < VERSION:
+        exe = download(exe)
     if not exe:
         return
     psi = ProcessStartInfo(exe)
