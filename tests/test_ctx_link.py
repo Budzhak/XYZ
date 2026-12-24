@@ -86,6 +86,20 @@ class ContextLinkTests(TestCase):
         self.assertEqual([b.Id for b in buttons],
                          ['XYZ_ctx_Analis', 'XYZ_ctx_LinkOpacity', 'XYZ_ctx_WhoFilter'])
 
+    def test_align_touches_leader_stack_on_plan_and_3d(self):
+        items = self.ns['_tab'](title='XYZ').Panels[0].Source.Items
+        self.ns['aw'].RibbonItemSize = Obj(Standard=1)
+        for name in ('Align', 'Cut3D', 'MEPAlign', 'Reset'):
+            items.append(Obj(**dict(vars(self.original), Id='XYZ%Tools%' + name)))
+        self.ns['install'](self.app)
+        buttons = self.mod.Panels[0].Source.Items
+        self.assertEqual(buttons[-1].Items[0].Id, 'XYZ_ctx_Reset')
+        for is3d in (True, False, True):
+            self.ns['_set_3d_visible'](is3d)
+            visible = [b.Id for b in buttons[:-1] if getattr(b, 'IsVisible', True)]
+            self.assertEqual(visible, ['XYZ_ctx_LinkOpacity', 'XYZ_ctx_MEPAlign'] +
+                             (['XYZ_ctx_Cut3D'] if is3d else []) + ['XYZ_ctx_Align'])
+
     def test_selection(self):
         for ids, expected in [([], False), ([1], True), ([2], False), ([2, 1], True),
                               ([1, 3], True), ([2, 4], False)]:
