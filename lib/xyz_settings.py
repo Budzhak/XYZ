@@ -6,7 +6,7 @@
   elev_marks_auto  — обработчик марок-отметок на взрыв-схемах пересчитывает их при
                      изменении модели (True/False, по умолчанию False: обработчик
                      регистрируется только когда включён).
-  tab_after_insert — ставить вкладку XYZ сразу после «Вставить» (по умолчанию False).
+  tab_after_insert — ставить вкладку XYZ сразу после «Вставить» (по умолчанию True; False — вкладка в конце ленты).
 """
 import io, os, json
 
@@ -18,7 +18,7 @@ if not os.path.exists(PATH) and os.path.exists(_OLD):
         _sh.copyfile(_OLD, PATH)
     except Exception:
         PATH = _OLD
-DEFAULTS = {'elev_marks_auto': False, 'tab_after_insert': False,
+DEFAULTS = {'elev_marks_auto': False, 'tab_after_insert': True,
             'newyear': 'on',   # db 14.12.2026: гирлянда включена сразу у всех пользователей
             'auto_update': True}   # db 15.12.2026: плагин сам обновляется с GitHub при Reload
 _cache = {'mtime': None, 'data': None}

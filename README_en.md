@@ -118,7 +118,7 @@ Start Revit — the **pyRevit** tab appears on the ribbon.
 
 ### 3. Tab position
 
-The **XYZ** tab appears at the end of the ribbon. To place it right after **Insert**, set `"tab_after_insert": true` in `%APPDATA%\pyRevit\xyz_settings.json` and Reload.
+The **XYZ** tab sits right after **Insert**. To move it back to the end of the ribbon, set `"tab_after_insert": false` in `%APPDATA%\pyRevit\xyz_settings.json` and Reload.
 
 ### 4. PDF Export (optional)
 
@@ -218,6 +218,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 
 | Date | What |
 |---|---|
+| 24.12.2026 | the **XYZ** tab sits right after **Insert** by default (previously at the end of the ribbon); to move it back set `"tab_after_insert": false` in `%APPDATA%\pyRevit\xyz_settings.json` and Reload |
 | 23.12.2026 | [PDF Export 2.0](docs/Кнопки/PDF%20вектор.md) adds three modes, mixed sets and a speed or detail choice. Update with **pyRevit → Reload**. |
 | 21.12.2026 | **XYZ is in the pyRevIt 7.1.0 extension list** — install with one click (pyRevIt → **Extensions** → XYZ → Install Extension): no Git URL to paste, no ZIP archive, no commands |
 | 10 Nov 2026 | new button [Declutter Tags](docs/Кнопки/Марки%20без%20наездов.md); [Straight Leader](docs/Кнопки/Прямая%20выноска.md): a click beyond the segment end still gives a straight leader; [Space Volumes](docs/Кнопки/Объёмы.md): a new shared parameter shows up in the list at once |
