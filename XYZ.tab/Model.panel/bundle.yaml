@@ -3,6 +3,7 @@ title:
   en_us: Model
 layout:
 - MEPAlign
+- WallOpenings
 - Plenum
 - VentUst
 - Eskiz

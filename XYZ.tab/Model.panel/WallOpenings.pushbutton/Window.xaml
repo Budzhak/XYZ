@@ -1,0 +1,72 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Отверстия в стенах" Width="810" Height="642" MinHeight="390" MinWidth="700"
+        WindowStartupLocation="CenterScreen" FontSize="13">
+ <Grid Margin="14">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Border Background="White" BorderBrush="#DDE3DE" BorderThickness="1" CornerRadius="7" Padding="12">
+   <DockPanel>
+    <Button x:Name="advanced" DockPanel.Dock="Bottom" Margin="0,9,0,0" Content="Дополнительно  ▾" FontWeight="SemiBold"/>
+    <ScrollViewer x:Name="settingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="0,0,6,0">
+     <TextBlock Text="Зазор с каждой стороны, мм" FontWeight="SemiBold"/>
+     <TextBlock Text="От наружной грани коммуникации" Foreground="#637469" FontSize="12" Margin="0,1,0,6"/>
+     <DockPanel Margin="0,0,0,5"><TextBox x:Name="duct" DockPanel.Dock="Right" Width="68"/><CheckBox x:Name="ckDuct" ToolTip="Воздуховоды, арматура и соединительные детали" Content="Воздуховоды" IsChecked="True" VerticalAlignment="Center"/></DockPanel>
+     <DockPanel Margin="0,0,0,5"><TextBox x:Name="pipe" DockPanel.Dock="Right" Width="68"/><CheckBox x:Name="ckPipe" ToolTip="Трубы, арматура и соединительные детали" Content="Трубы" IsChecked="True" VerticalAlignment="Center"/></DockPanel>
+     <DockPanel><TextBox x:Name="tray" DockPanel.Dock="Right" Width="68"/><CheckBox x:Name="ckTray" ToolTip="Лотки, короба и их соединительные детали" Content="Лотки и короба" IsChecked="True" VerticalAlignment="Center"/></DockPanel>
+     <Separator Margin="0,10"/>
+
+     <CheckBox x:Name="merge" Content="Объединять соседние отверстия"/>
+     <CheckBox x:Name="useRound" Margin="0,9,0,3" Content="Круглые для одиночных сетей" ToolTip="Для круглой трубы или воздуховода. У примыкания стены сохраняется диаметр со сдвигом, если возможно. В тесном месте подбирается квадратный или прямоугольный проём."/>
+     <Separator Margin="0,10"/>
+     <CheckBox x:Name="tag" Content="Ставить марку отверстия" ToolTip="Размеры и отметку показывает семейство db_M_Отверстия на активном плане."/>
+     <Separator Margin="0,10"/>
+     <TextBlock Text="Уровень привязки" FontWeight="SemiBold" Margin="0,0,0,5"/>
+     <ComboBox x:Name="levelChoice" MinHeight="26" ToolTip="При смене уровня отметка пересчитывается без переноса на другой этаж."/>
+     <TextBlock Text="Для новых и существующих отверстий в рамке." FontSize="12" Foreground="#385844" TextWrapping="Wrap" Margin="0,4,0,0"/>
+     <StackPanel x:Name="extra" Visibility="Collapsed" Margin="0,10,0,0">
+     <TextBlock Text="Марка и направление выноски" FontWeight="SemiBold" Margin="0,0,0,5"/>
+     <ComboBox x:Name="tagType" MinHeight="26" ToolTip="Тип марки db_M_Отверстия"/>
+     <ComboBox x:Name="direction" MinHeight="26" Margin="0,5,0,0" SelectedIndex="0">
+      <ComboBoxItem Content="Авто — вдоль стены"/>
+      <ComboBoxItem Content="Горизонтально"/>
+      <ComboBoxItem Content="Вертикально"/>
+     </ComboBox>
+     <Separator Margin="0,9"/>
+     <TextBlock Text="Объединение и округление, мм" FontWeight="SemiBold" Margin="0,0,0,6"/>
+     <DockPanel Margin="0,5,0,5"><TextBox x:Name="web" Width="62" DockPanel.Dock="Right"/>
+      <Border Width="20" Height="20" CornerRadius="10" Background="#247542" Margin="0,0,6,0"><TextBlock Text="1" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+      <TextBlock VerticalAlignment="Center" Text="Зазор для слияния" ToolTip="Между краями проходов с зазорами до округления. Если после округления контуры касаются или пересекаются, они тоже объединяются."/>
+     </DockPanel>
+     <DockPanel Margin="0,0,0,5"><TextBox x:Name="step" Width="62" DockPanel.Dock="Right"/>
+      <Border Width="20" Height="20" CornerRadius="10" Background="#247542" Margin="0,0,6,0"><TextBlock Text="2" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+      <TextBlock VerticalAlignment="Center" Text="Округлять размер ↑" ToolTip="Округлять ширину и высоту вверх до кратного шагу. Ноль отключает округление."/>
+     </DockPanel>
+     <DockPanel><TextBox x:Name="snap" Width="62" DockPanel.Dock="Right"/>
+      <Border Width="20" Height="20" CornerRadius="10" Background="#247542" Margin="0,0,6,0"><TextBlock Text="3" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+      <TextBlock VerticalAlignment="Center" Text="Привязка оси и низа" ToolTip="Сдвинуть ось вдоль стены и нижний край до деления сетки. Ноль отключает округление."/>
+     </DockPanel>
+     <Separator Margin="0,10"/>
+     <TextBlock Text="Тип отверстия из проекта" FontWeight="SemiBold" Margin="0,0,0,6"/>
+     <ComboBox x:Name="rectType" MinHeight="26"/>
+     <ComboBox x:Name="roundType" MinHeight="26" Margin="0,5,0,0"/>
+     </StackPanel>
+    </StackPanel>
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
+  <Border Grid.Column="1" Margin="12,0,0,0" CornerRadius="7" Background="White" BorderBrush="#DDE3DE" BorderThickness="1" Padding="9">
+   <DockPanel>
+    <TextBlock x:Name="rule" DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#385844" Margin="8,4,8,2" Text="Обведите участок. Новые отверстия создадутся, а существующие обновятся по вашим настройкам. Для обновления обведите отверстие целиком."/>
+    <Image x:Name="drawing" Stretch="Uniform"/>
+   </DockPanel>
+  </Border>
+  <DockPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0">
+   <Button x:Name="cancel" DockPanel.Dock="Right" IsCancel="True" Content="Отмена" MinWidth="90" Margin="8,0,0,0"/>
+   <Button x:Name="go" DockPanel.Dock="Right" IsDefault="True" Content="Создать или обновить" IsEnabled="False" MinWidth="165" Margin="8,0,0,0"/>
+   <Button x:Name="lastReport" DockPanel.Dock="Left" Visibility="Collapsed" Content="Показать пропуски" Margin="0,0,8,0"/>
+   <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" x:Name="status" Foreground="#385844" Margin="0,0,8,0"/>
+  </DockPanel>
+ </Grid>
+</Window>
