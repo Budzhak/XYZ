@@ -15,8 +15,6 @@ from System.Diagnostics import FileVersionInfo, Process, ProcessStartInfo
 from System.Net import WebClient, ServicePointManager, SecurityProtocolType
 from System.IO.Compression import ZipFile
 from System.IO import File
-from System.Security.Cryptography import SHA256
-from System import BitConverter
 
 __title__ = 'Запись'
 EXE = u'XYZ Запись.exe'
@@ -51,6 +49,19 @@ def find_exe():
     return max(candidates, key=version) if candidates else None
 
 
+def archive_sha256(path):
+    # В Revit 2025+ IronPython не всегда видит сборку .NET 8 при запуске.
+    # В .NET Framework SHA256 уже доступен без отдельной сборки.
+    from System import BitConverter
+    try:
+        from System.Security.Cryptography import SHA256
+    except ImportError:
+        clr.AddReference('System.Security.Cryptography')
+        from System.Security.Cryptography import SHA256
+    with File.OpenRead(path) as stream, SHA256.Create() as sha:
+        return BitConverter.ToString(sha.ComputeHash(stream)).replace('-', '')
+
+
 def download(previous):
     import xyz_forms as forms
     prompt = (u'Доступно обновление XYZ Записи. В «Обрезать» теперь можно смотреть видео без звука.'
@@ -67,8 +78,7 @@ def download(previous):
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12
         with WebClient() as client:
             client.DownloadFile(ZIP_URL, zp)
-        with File.OpenRead(zp) as stream, SHA256.Create() as sha:
-            digest = BitConverter.ToString(sha.ComputeHash(stream)).replace('-', '')
+        digest = archive_sha256(zp)
         if digest != ZIP_SHA256:
             raise ValueError(u'Контрольная сумма архива не совпадает.')
         ZipFile.ExtractToDirectory(zp, stage)
