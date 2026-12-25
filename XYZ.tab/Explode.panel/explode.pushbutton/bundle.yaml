@@ -2,9 +2,9 @@ title:
   ru: Вдребезги
   en_us: "Exploded\nView"
 tooltip:
-  ru: Взрыв-схема выбранных элементов
+  ru: Взрыв-схема на ортогональном 3D-виде. Фитинги и арматура между выбранными участками добавляются автоматически.
   en_us: Builds an exploded view of the selected elements by their connections.
 author: db
-version: 1.0.0
+version: 1.1.0
 description: Автоматический разнос по осям на заданное расстояние друг от друга
 icon: icon.png
