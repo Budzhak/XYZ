@@ -3,6 +3,7 @@
 import ast
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock
 
@@ -17,7 +18,7 @@ class WhoFilterTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'XYZ.tab/Inspect.panel/WhoFilter.pushbutton/script.py'
         tree = ast.parse(path.read_text(encoding='utf-8-sig'))
         names = {'editor_filter_id', 'go_filters', 'matches_name', 'copy_sample', 'has_changes', 'pending',
-                 'sample_keys'}
+                 'sample_keys', '_report_text', '_write_report', '_prune'}
         tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in names]
         self.elements = {9: Filter(9), 12: Filter(12), -5: object()}
         self.collector = Mock()
@@ -97,3 +98,28 @@ class WhoFilterTests(unittest.TestCase):
         self.assertTrue(match('db_Стены_Кирпич', ' киРп СТЕН '))
         self.assertTrue(match('db_Каркас несущий_Ж/Б', 'ж/б'))
         self.assertFalse(match('db_Стены_Кирпич', 'СТЕН бетон'))
+
+    def test_report_applied_layers_link_and_history(self):
+        r = self.row(9)
+        r.update(hits=1, name='Стены', order=1, ogs=['полутон'], fade_cur=60, fade_orig=25)
+        for key in ('sfg', 'sbg', 'cfg', 'cbg'):
+            r['orig'].update({key + '_pat': 3, key + '_vis': key != 'sbg', key + '_color': (1, 2, 3)})
+        self.scope.update(doc=Obj(Title='Тест'), view=Obj(Id=5, Name='План'), TPL=Obj(Name='АР'),
+                          FILLS=[(3, 'Кирпич')], tpl_note='', targets=[
+                              (Obj(Id=7, Category=Obj(Name='Стены')), Obj(), 'связь «АР.ifc»')])
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            other = root / 'XYZ_WhoFilter_20261225_120000_000099_другой.txt'
+            other.write_text('заметки', encoding='utf-8')
+            note = root / 'старый.txt'
+            note.touch()
+            paths = [root / f'XYZ_WhoFilter_20261225_120000_{i:06}_План.txt' for i in range(12)]
+            for path in paths:
+                self.scope['_write_report'](str(path))
+            self.scope['_prune'](folder)
+            self.assertEqual(set(root.iterdir()), {other, note, *paths[2:]})
+            data = paths[-1].read_text(encoding='utf-8-sig')
+            for term in ('шаблон «АР»', 'АР.ifc', 'полутон', 'блёклость: 25%', 'скрыто', 'Сечение, фон'):
+                self.assertIn(term, data)
+            self.assertEqual(data.count('Кирпич'), 4)
+            self.assertNotIn('60%', data)

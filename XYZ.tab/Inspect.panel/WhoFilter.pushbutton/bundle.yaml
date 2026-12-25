@@ -2,8 +2,8 @@ title:
   ru: "Идентификация\nфильтра"
   en_us: "Which\nFilter"
 tooltip:
-  ru: Показывает фильтры вида для выбранного элемента, в том числе в связи. «По образцу…» копирует графику другого фильтра вида или шаблона. Ищите по названию без учёта регистра и сравнивайте штриховки проекции и сечения. «Применить» обновляет вид, оставляя окно открытым. Колесо прокручивает список, Ctrl+колесо меняет масштаб. «Изменить фильтр в Revit» открывает правила фильтра.
-  en_us: Shows the view filters affecting a selected element, including linked elements. Copy graphics from another filter on the view or template using case-insensitive search and projection and cut pattern previews. Apply updates the view without closing the window. Scroll with the wheel, zoom with Ctrl+wheel, or open the selected filter in Revit.
+  ru: Показывает фильтры вида для выбранного элемента, в том числе в связи. «В файл» сохраняет отчёт по применённым настройкам. «По образцу…» копирует графику другого фильтра вида или шаблона. Ищите по названию без учёта регистра и сравнивайте штриховки проекции и сечения. «Применить» обновляет вид, оставляя окно открытым. Колесо прокручивает список, Ctrl+колесо меняет масштаб. «Изменить фильтр в Revit» открывает правила фильтра.
+  en_us: Shows the view filters affecting a selected element, including linked elements. Save a report of applied settings. Copy graphics from another filter on the view or template using case-insensitive search and projection and cut pattern previews. Apply updates the view without closing the window. Scroll with the wheel, zoom with Ctrl+wheel, or open the selected filter in Revit.
 author: db
-version: 3.7.0
+version: 3.8.0
 icon: icon.png

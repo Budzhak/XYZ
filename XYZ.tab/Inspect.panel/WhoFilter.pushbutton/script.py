@@ -412,6 +412,124 @@ def read_rows():
     return rows, tpl_note
 
 
+# Отчёт по применённым настройкам (К-И20). Черновики в него не попадают.
+def _report_text():
+    import datetime
+    L = []
+    L.append(u'Чей фильтр · %s' % datetime.datetime.now().strftime('%d.%m.%Y %H:%M'))
+    L.append(u'Модель: %s' % doc.Title)
+    L.append(u'Вид: %s (id %s)%s' % (view.Name, _iv(view.Id), (u' · шаблон «%s»' % TPL.Name) if TPL else u''))
+    for el, ldoc, lab in targets[:50]:
+        try:
+            from Autodesk.Revit.DB import Element as _El
+            tn = _El.Name.GetValue((ldoc or doc).GetElement(el.GetTypeId()))
+        except Exception:
+            tn = u''
+        L.append(u'Элемент: id %s · %s · %s%s' % (_iv(el.Id), el.Category.Name if el.Category else u'?', tn,
+                                                   (u' · ' + lab) if lab else u''))
+    if len(targets) > 50:
+        L.append(u'… и ещё элементов: %d' % (len(targets) - 50))
+    if tpl_note:
+        L.append(u'')
+        L.append(tpl_note)
+    L.append(u'')
+    fills = dict(FILLS)
+    for r in rows:
+        if r['kind'] == 'flt':
+            act = u'ДЕЙСТВУЕТ' if r['hits'] else (u'неизвестно' if r['unknown'] else u'не действует')
+            if not r['enabled']:
+                act = u'выключен'
+            L.append(u'[%s] Фильтр «%s» — %s (элементов: %d из %d)' % (r['order'], r['name'], act, r['hits'], len(targets)))
+        else:
+            L.append(u'[%s] %s' % (r['order'], r['name']))
+        L.append(u'    вкл.: %s · видимость: %s' % (u'да' if r['enabled'] else u'нет', u'да' if r['visible'] else u'нет'))
+        if r.get('cats'):
+            L.append(u'    категории: %s' % u', '.join(r['cats']))
+        if r.get('rules'):
+            L.append(u'    правила: %s' % r['rules'])
+        if r.get('ogs'):
+            g = r['ogs']
+            L.append(u'    графика: %s' % (u', '.join(g) if isinstance(g, (list, tuple)) else g))
+        for key, label in ((u'sfg', u'Поверхность, передний план'), (u'sbg', u'Поверхность, фон'),
+                           (u'cfg', u'Сечение, передний план'), (u'cbg', u'Сечение, фон')):
+            d = r['orig']
+            pat, color = d[key + '_pat'], d[key + '_color']
+            if pat > 0 or color or not d[key + '_vis']:
+                detail = [fills.get(pat, str(pat))] if pat > 0 else []
+                if color:
+                    detail.append(u'RGB %d,%d,%d' % color)
+                if not d[key + '_vis']:
+                    detail.append(u'скрыто')
+                L.append(u'    %s: %s' % (label, u', '.join(detail)))
+        if r.get('fade_orig'):
+            L.append(u'    блёклость: %s%%' % r['fade_orig'])
+        if r.get('why'):
+            L.append(u'    почему: %s' % u'; '.join(sorted(r['why'])))
+    return u'\n'.join(L) + u'\n'
+
+
+def _write_report(path):
+    import io
+    import os
+    d = os.path.dirname(path)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    report = _report_text()
+    with io.open(path, 'w', encoding='utf-8-sig') as fh:
+        fh.write(report)
+    return path
+
+
+def _last_report():
+    import os
+    try:
+        _write_report(os.path.join(System.IO.Path.GetTempPath(), u'xyz_whofilter_last.txt'))
+    except Exception:
+        pass  # Недоступный TEMP не должен блокировать работу с видом.
+
+
+def _prune(folder, keep=10):
+    """Ограничиваем только историю, созданную этой командой."""
+    import os
+    import re
+    import io
+    pattern = re.compile(r'^XYZ_WhoFilter_\d{8}_\d{6}_\d{6}_.+\.txt$')
+    count = 0
+    for name in sorted(os.listdir(folder), reverse=True):
+        if not pattern.match(name):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            with io.open(path, 'r', encoding='utf-8-sig') as f:
+                own = f.readline(80).startswith(u'Чей фильтр · ')
+            if own:
+                count += 1
+                if count > keep:
+                    os.remove(path)
+        except (IOError, OSError, UnicodeError):
+            pass
+
+
+def on_to_file(s, e):
+    import os
+    import re
+    import datetime
+    try:
+        base = os.path.join(System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments),
+                            u'XYZ', u'Чей фильтр')
+        nm = re.sub(r'[\\/:*?"<>|]+', u'_', view.Name)[:60]
+        stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        path = _write_report(os.path.join(base, u'XYZ_WhoFilter_%s_%s.txt' % (stamp, nm)))
+    except Exception as ex:
+        forms.alert(u'Не удалось сохранить отчёт:\n%s' % ex, title=TITLE)
+        return
+    try:
+        _prune(base)
+        System.Diagnostics.Process.Start(u'explorer.exe', u'/select,"%s"' % path)
+    except Exception:
+        forms.alert(u'Отчёт сохранён:\n%s' % path, title=TITLE)
+
+
 # ------------------------------------------------------------ 4. окно
 B = forms._brush
 n_t = len(targets)
@@ -959,6 +1077,7 @@ def cur_ogs(r):
 def paint_row(r):
     """Обновить подпись «Графика: …» и цветной квадрат после применения."""
     ogs = cur_ogs(r)
+    r['ogs'] = hf.overrides_text(ogs)
     txt = g_text(r, ogs)
     r['tb_g'].Text = u'Графика: ' + (u', '.join(txt) if txt else u'без переопределений')
     c = hf.swatch_color(ogs)
@@ -1209,6 +1328,7 @@ def apply_changes():
         r['fade_orig'] = r['fade_cur']
         paint_row(r)
         mark_dirty(r)
+    _last_report()
     try:
         uidoc.RefreshActiveView()
     except Exception:
@@ -1250,6 +1370,7 @@ def on_unfade(s, e):
             fill_editor(r['ed'], r)
         paint_row(r)
         mark_dirty(r)
+    _last_report()
     try:
         uidoc.RefreshActiveView()
     except Exception:
@@ -1271,6 +1392,7 @@ def scroll_list(sender, e):
 keep_all, offset, query_text = False, 0.0, u''
 while True:
     rows, tpl_note = read_rows()
+    _last_report()
     dlg = forms._Dialog(TITLE, width=min(1010, SystemParameters.WorkArea.Width * 0.92))
     dlg.SizeToContent = SizeToContent.Manual
     dlg.Height = min(820, SystemParameters.WorkArea.Height * 0.9)
@@ -1299,6 +1421,15 @@ while True:
     dlg.body.Children.Add(hint)
     tools = DockPanel()
     tools.Margin = Thickness(0, 0, 0, 8)
+    tf_b = Button()
+    tf_b.Content = u'В файл'
+    tf_b.MinWidth = 75
+    tf_b.Margin = Thickness(12, 0, 0, 0)
+    tf_b.ToolTip = (u'Сохранить применённые настройки всех фильтров в «Документы\\XYZ\\Чей фильтр». '
+                    u'Хранятся 10 последних отчётов. Для записи текущих правок сначала нажмите «Применить».')
+    tf_b.Click += on_to_file
+    DockPanel.SetDock(tf_b, Dock.Right)
+    tools.Children.Add(tf_b)
     show_all = CheckBox()
     show_all.Content = u'Показать все фильтры'
     show_all.VerticalAlignment = VerticalAlignment.Center
