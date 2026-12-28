@@ -258,6 +258,16 @@ def _icon_contrast(dark):
                     _log(u'Контраст значка: ' + traceback.format_exc())
 
 
+def _refresh_ribbon_icons():
+    # Гирлянда обводит исходные значки. При выключении возвращаем текущую тему.
+    try:
+        refresh = ad.GetData('XYZ.Ribbon.Theme.Refresh')
+        if refresh is not None:
+            refresh()
+    except Exception:
+        _log(u'Тема значков XYZ · ' + traceback.format_exc())
+
+
 def _sync_theme():
     dark = _dark_theme()
     if dark == _state.get('dark'):
@@ -407,6 +417,7 @@ def stop():
         except Exception:_log(u'Остановка таймера: '+traceback.format_exc())
     _close()
     _icon_contrast(False)
+    _refresh_ribbon_icons()
     _state.clear()
     for p in _panels():
         p.CustomPanelBackground=None
@@ -530,6 +541,7 @@ def start(force=False):
         items=ArrayList()
         items.Add(tm)
         ad.SetData(KEY,items)
+        _refresh_ribbon_icons()
         tm.Start()
         _log(u'ON · '+VERSION)
         _tick(tm,None)

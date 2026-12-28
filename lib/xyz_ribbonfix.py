@@ -449,8 +449,57 @@ def _cloud_dump(text, reason):
         pass
 
 
+def _install_palette(uiapp):
+    """Подписка на тему после загрузки pyRevit. Один обработчик на сессию."""
+    if _state.get('palette'):
+        return
+    # Одно повторение на следующем тике, если при запуске сборки ещё не готовы.
+    if _state.get('palette_attempts', 0) >= 2:
+        return
+    _state['palette_attempts'] = _state.get('palette_attempts', 0) + 1
+    try:
+        import clr
+        from System import Array, String, AppDomain, Object
+        from System.IO import File
+        from System.Reflection import Assembly
+        from Autodesk.Revit.UI import UIApplication
+        # До Revit 2024 доступна только исходная светлая лента.
+        if clr.GetClrType(UIApplication).GetEvent('ThemeChanged') is None:
+            _state['palette'] = True
+            return
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            'XYZRibbonTheme.cs')
+        name = 'XYZRibbonTheme_' + str(File.GetLastWriteTimeUtc(path).Ticks)
+        asm = next((a for a in AppDomain.CurrentDomain.GetAssemblies()
+                    if a.GetName().Name == name), None)
+        if not asm:
+            clr.AddReference('pyRevitLabs.Common')
+            from pyRevitLabs.Common import CodeCompiler
+            deps = ['RevitAPIUI', 'RevitAPI', 'AdWindows', 'PresentationCore',
+                    'PresentationFramework', 'WindowsBase', 'System.Xaml']
+            refs = [clr.GetClrType(Object).Assembly.Location]
+            if 'CoreLib' in refs[0]:
+                deps += ['System.Runtime', 'System.Collections', 'System.ComponentModel',
+                         'System.ObjectModel', 'System.ComponentModel.TypeConverter',
+                         'System.Runtime.Extensions']
+            else:
+                deps += ['System', 'System.Core']
+            refs.extend(Assembly.Load(n).Location for n in deps)
+            arr = Array[String]
+            asm, errors = CodeCompiler.CompileCSharpToAssembly(
+                arr([path]), name, arr(refs), arr([]), False)
+            if not asm:
+                raise ValueError('\n'.join(errors))
+        vent = os.path.join(os.path.dirname(path), 'XYZ.tab', 'Model.panel', 'VentUst.pushbutton')
+        clr.GetPythonType(asm.GetType('XYZRibbonTheme', True)).Install(uiapp, vent)
+        _state['palette'] = True
+    except Exception:
+        _log(u'Контраст значков XYZ · ' + traceback.format_exc())
+
+
 def repair(uiapp):
     """Привести ленту в порядок. Возвращает список сделанного."""
+    _install_palette(uiapp)
     done = []
     try:
         panels = uiapp.GetRibbonPanels(TAB_ID)
