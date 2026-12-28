@@ -99,6 +99,8 @@ XAML = u'''
     <ScrollViewer x:Name="svLeft" Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="leftRoot" Margin="0,0,8,0">
 
+        <Button x:Name="btnCatalog" Content="Шаблон  ·  Breezart 6000 Aqua RP F-BC" HorizontalAlignment="Left"
+                ToolTip="Загрузить оба потока. Текущие настройки можно вернуть кнопкой «Назад». Привязки патрубков предварительные."/>
         <GroupBox Header="Установка">
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -141,6 +143,8 @@ XAML = u'''
           <TextBlock Text="Рекуператор ПВУ" VerticalAlignment="Center"/>
           <ComboBox Grid.Column="1" x:Name="cbHX" ToolTip="Общий для притока и вытяжки"/>
         </Grid>
+        <CheckBox x:Name="cbStraight" Content="Без смены ярусов" Margin="145,0,0,5"
+                  ToolTip="Приток проходит по нижнему ярусу, вытяжка по верхнему. В обычной схеме оба входа сверху, оба выхода снизу."/>
         <Grid x:Name="rcPanel" Margin="0,3,0,6">
           <Grid.ColumnDefinitions><ColumnDefinition Width="145"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <TextBlock Text="Рециркуляция" VerticalAlignment="Center"/>
@@ -173,6 +177,10 @@ XAML = u'''
                 <TextBlock Text="Подача" VerticalAlignment="Center"/>
                 <ComboBox Grid.Column="1" x:Name="cbSupply" ToolTip="Положение входа теплоносителя в этой секции"/>
               </Grid>
+              <WrapPanel x:Name="coolOptions" Visibility="Collapsed">
+                <CheckBox x:Name="chDX" Content="Фреоновый" ToolTip="Вход жидкости и выход газа. Соединители с глобальной классификацией. Укажите диаметры труб, мм." Margin="0,3,18,3"/>
+                <CheckBox x:Name="chDrain" Content="Дренаж" ToolTip="Добавить патрубок и соединитель слива на секцию охладителя" Margin="0,3,0,3"/>
+              </WrapPanel>
               <StackPanel x:Name="pipeGrid"/>
               <TextBlock x:Name="pipeHint" TextWrapping="Wrap" FontSize="11" Margin="0,3,2,2"/>
             </StackPanel>
@@ -208,19 +216,21 @@ XAML = u'''
             <TextBox x:Name="tbCaseProfile" Grid.Row="5" Grid.Column="1" ToolTip="Видимая ширина обрамления каждой панели корпуса. 0 — без обрамления."/>
           </Grid>
         </GroupBox>
-        <GroupBox x:Name="gbFrame" Header="Опорная рама, мм">
+        <GroupBox x:Name="gbFrame" Header="Опоры, мм">
           <StackPanel>
+          <ComboBox x:Name="cbFrameKind" ToolTip="Выберите общую раму или отдельные ножки под каждой секцией."/>
+          <TextBlock x:Name="lblFeet" TextWrapping="Wrap" Margin="0,0,0,5" Visibility="Collapsed"/>
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-            <TextBlock Text="Габариты" Grid.ColumnSpan="2"/>
+            <TextBlock x:Name="lblFrameMode" Text="Габариты" Grid.ColumnSpan="2"/>
             <ComboBox x:Name="cbFrame" Grid.Row="1" Grid.ColumnSpan="2">
               <ComboBoxItem Content="По корпусу"/>
               <ComboBoxItem Content="Задать вручную"/>
             </ComboBox>
             <TextBlock x:Name="lblInset" Text="Отступ сбоку" Grid.Column="2" Grid.ColumnSpan="2"/>
             <TextBox x:Name="tbInset" Grid.Row="1" Grid.ColumnSpan="2" Grid.Column="2" ToolTip="От края нижнего корпуса с каждой стороны"/>
-            <TextBlock Text="Профиль" Grid.Row="2" Grid.Column="3"/>
+            <TextBlock x:Name="lblProfile" Text="Профиль" Grid.Row="2" Grid.Column="3"/>
             <TextBox x:Name="tbProfile" Grid.Row="3" Grid.Column="3" ToolTip="Ширина профиля рамы"/>
             <TextBlock Text="Длина" Grid.Row="2"/>
             <TextBlock Text="Ширина" Grid.Row="2" Grid.Column="1"/>
@@ -309,6 +319,8 @@ class VentUstWindow(forms.WPFWindow):
         self.air_ui={}
         self.pipe_fields={}
         for name in VU.PIPE_MODES:self.cbPipeMode.Items.Add(name)
+        self.chDX.Click+=self.on_cool_option
+        self.chDrain.Click+=self.on_cool_option
         self.cbPipeMode.SelectionChanged+=self.on_pipe_mode
         for name in (u'Снизу',u'Сверху'):self.cbSupply.Items.Add(name)
         self.cbSupply.SelectionChanged+=self.on_supply
@@ -324,6 +336,7 @@ class VentUstWindow(forms.WPFWindow):
         for it in VU.INSTALL_TYPES+[u'Приточно-вытяжная']:self.cbMode.Items.Add(it)
         for it in (u'Приток',u'Вытяжка'):self.cbInst.Items.Add(it)
         for it in VU.BODY_TYPES:self.cbBody.Items.Add(it)
+        for it in VU.FRAME_KINDS:self.cbFrameKind.Items.Add(it)
         for it in VU.TEMPLATES:self.cbTmpl.Items.Add(it[0])
         for item in VU.HX_KINDS:self.cbHX.Items.Add(item)
         self.cbHX.Items.Add(u'Без рекуператора')
@@ -352,6 +365,8 @@ class VentUstWindow(forms.WPFWindow):
         self.tbOverlap.TextChanged += self.on_overlap
         self.cbHX.SelectionChanged+=self.on_hx
         self.cbRC.SelectionChanged+=self.on_rc
+        self.cbStraight.Click+=self.on_plate_layout
+        self.cbFrameKind.SelectionChanged+=self.on_frame_kind
         self.cbFrame.SelectionChanged+=self.on_frame_mode
         for tb in self.frame_fields():tb.TextChanged+=self.on_frame
         self.cbSecType.SelectionChanged += self.on_sec_edit
@@ -362,6 +377,7 @@ class VentUstWindow(forms.WPFWindow):
         self.btnSecAdd.Click += self.on_sec_add
         self.btnSecDel.Click += self.on_sec_del
         self.btnTmpl.Click += self.on_tmpl
+        self.btnCatalog.Click += self.on_breezart
         self.btnArrange.Click += self.on_arrange
         self.btnCreate.Click += self.on_create
         self.btnClose.Click += lambda s, e: self.Close()
@@ -529,6 +545,7 @@ class VentUstWindow(forms.WPFWindow):
             for item in VU.SECTIONS+([VU.HX] if self.mode==2 else []):self.cbSecType.Items.Add(item)
             self.cbSecType.SelectedIndex=0
             base=self.rows()[0]
+            self.cbFrameKind.SelectedIndex=base.get('frame_kind',0)
             self.cbFrame.SelectedIndex=0 if base['frame_auto'] else 1
             self.tbInset.Text=VU.fmt(base['frame_inset'])
             for field,value in zip(self.edge_fields(),VU.frame_offsets(base)):field.Text=VU.fmt(value)
@@ -611,7 +628,19 @@ class VentUstWindow(forms.WPFWindow):
         self.svLeft.ScrollToTop()
 
     def crossed(self):
-        return self.mode==2 and VU.plate_pair(*self.rows())
+        return self.mode==2 and not self.rows()[0].get('plate_straight') and VU.plate_pair(*self.rows())
+
+    def on_plate_layout(self,sender,e):
+        if self.busy or self.mode!=2 or not VU.plate_pair(*self.rows()):return
+        self.record()
+        base=self.rows()[0]
+        if sender.IsChecked:base['plate_straight']=True
+        else:base.pop('plate_straight',None)
+        self.push_to_fields()
+        self.refresh_sections()
+        self.validate()
+        self.record()
+        self.reveal(self.hxPanel)
 
     def base_row(self):
         return VU.physical_rows(self.pair())[0] if self.crossed() else self.rows()[0]
@@ -643,6 +672,7 @@ class VentUstWindow(forms.WPFWindow):
         self.controls={}
         self.air_ui={}
         self.ties={}
+        self.flex_ui={}
         self.portGrid.Children.Clear()
         rows=self.rows()
         axis=VU.direction(rows[0])
@@ -754,6 +784,17 @@ class VentUstWindow(forms.WPFWindow):
                     if isinstance(obj,ComboBox):obj.SelectionChanged+=self.on_conn
                     elif isinstance(obj,CheckBox):obj.Click+=self.on_conn
                     else:obj.TextChanged+=self.on_conn
+                flex=number(data.get('flex_length',100.))
+                inside=CheckBox()
+                inside.Content=u'Клапан внутри'
+                inside.IsChecked=bool(data.get('internal_valve'))
+                inside.ToolTip=u'Встроенные лопатки за прямоугольной торцевой вставкой'
+                box=cellrow((115,70,30,0),(text(u'Длина вставки'),flex,text(u'мм'),inside))
+                box.Visibility=Visibility.Visible if data['kind'] in (1,3,4) else Visibility.Collapsed
+                self.flex_ui[tag]=box,flex,inside
+                flex.Tag=inside.Tag=tag
+                flex.TextChanged+=self.on_conn
+                inside.Click+=self.on_conn
                 self.portGrid.Children.Add(line)
         self.show_target()
 
@@ -788,6 +829,14 @@ class VentUstWindow(forms.WPFWindow):
             shape,cap,by,manual,pos,uref,du,vref,dv=self.air_ui[i,k]
             c=rows[i]['conn']
             p=c[k]
+            box,flex,inside=self.flex_ui[i,k]
+            box.Visibility=Visibility.Visible if cb.SelectedIndex in (1,3,4) else Visibility.Collapsed
+            inside.Visibility=Visibility.Visible if cb.SelectedIndex==1 and side.SelectedIndex==0 and shape.SelectedIndex==0 else Visibility.Collapsed
+            length=VU.num(flex.Text)
+            if length!=100.:p['flex_length']=length
+            else:p.pop('flex_length',None)
+            if inside.IsChecked:p['internal_valve']=True
+            else:p.pop('internal_valve',None)
             face=self.port_face(side,i,k)
             if face!=p.get('side'):p.pop('chamber',None)
             p.update(w=VU.num(tw.Text),h=VU.num(th.Text),round=shape.SelectedIndex==1,
@@ -937,8 +986,15 @@ class VentUstWindow(forms.WPFWindow):
         base=self.rows()[0]
         auto=base['frame_auto']
         self.gbFrame.Visibility=Visibility.Visible if base['body']==VU.BODY_TYPES[0] else Visibility.Collapsed
-        self.tbInset.IsEnabled=auto
-        self.lblInset.Visibility=self.tbInset.Visibility=Visibility.Visible if auto else Visibility.Collapsed
+        feet=base.get('frame_kind',0)==1
+        self.lblFrameMode.Visibility=self.cbFrame.Visibility=Visibility.Collapsed if feet else Visibility.Visible
+        self.lblFeet.Visibility=Visibility.Visible if feet else Visibility.Collapsed
+        if feet:
+            self.lblFeet.Text=u'По 4 ножки на секцию нижнего корпуса. Всего %d шт.'%(len(self.base_row()['sections'])*4)
+        self.lblProfile.Text=u'Полка' if feet else u'Профиль'
+        self.tbProfile.ToolTip=u'Ширина полки ножки в месте крепления к корпусу' if feet else u'Ширина профиля рамы'
+        self.tbInset.IsEnabled=auto and not feet
+        self.lblInset.Visibility=self.tbInset.Visibility=Visibility.Visible if auto and not feet else Visibility.Collapsed
         self.pnlEdges.Visibility=Visibility.Collapsed if auto else Visibility.Visible
         for t in self.edge_fields():t.IsEnabled=not auto
         self.tbFrameD.IsEnabled=self.tbFrameW.IsEnabled=not auto
@@ -950,6 +1006,25 @@ class VentUstWindow(forms.WPFWindow):
                 if auto or t!=getattr(self,'editing_dimension',None):
                     if t.Text!=VU.fmt(value):t.Text=VU.fmt(value)
         finally:self.busy=busy
+
+    def on_frame_kind(self,sender,e):
+        kind=sender.SelectedIndex
+        if self.busy or kind<0:return
+        base=self.rows()[0]
+        previous=base.get('frame_kind',0)
+        if previous==kind:return
+        self.record()
+        # Отдельные настройки вариантов храним в окне, вне кода конфигурации RFA.
+        keys=[key for key in base if key.startswith('frame_')]
+        self.cache['supports',self.mode,previous]=dict((k,base.pop(k)) for k in keys)
+        profile=dict(frame_auto=True,frame_inset=0.,frame_profile=130.,frame_h=160.,frame_D=0.,frame_W=0.,frame_kind=1)
+        if not kind:
+            profile=dict((k,v) for k,v in VU.default_cfg().items() if k.startswith('frame_'))
+        base.update(self.cache.pop(('supports',self.mode,kind),profile))
+        self.push_to_fields()
+        self.validate()
+        self.record()
+        self.svLeft.ScrollToBottom()
 
     def on_frame_mode(self,sender,e):
         if self.busy:return
@@ -1154,6 +1229,8 @@ class VentUstWindow(forms.WPFWindow):
         self.busy=True
         try:
             self.cbHX.SelectedIndex=VU.hx_kind(hx) if hx else len(VU.HX_KINDS)
+            self.cbStraight.Visibility=Visibility.Visible if self.mode==2 and VU.plate_pair(*self.rows()) else Visibility.Collapsed
+            self.cbStraight.IsChecked=bool(self.rows()[0].get('plate_straight'))
             self.cbRC.SelectedIndex=int(any(s['type']==VU.RC for q in self.rows() for s in q['sections']))
             rc=bool(secs and secs[sel]['type']==VU.RC)
             if rc and not self.cbSecType.Items.Contains(VU.RC):self.cbSecType.Items.Add(VU.RC)
@@ -1198,6 +1275,10 @@ class VentUstWindow(forms.WPFWindow):
         self.busy=True
         try:
             mode=sec.get('pipe_mode',0)
+            self.coolOptions.Visibility=Visibility.Visible if sec['type']==u'Охлаждение' else Visibility.Collapsed
+            self.chDX.IsChecked=bool(sec.get('dx'))
+            self.chDrain.IsChecked=not sec.get('no_drain')
+            self.chDrain.IsEnabled=mode!=2
             self.cbPipeMode.SelectedIndex=mode
             show_supply=mode==0 and sec['type'] in (u'Нагрев',u'Охлаждение')
             self.supplyRow.Visibility=Visibility.Visible if show_supply else Visibility.Collapsed
@@ -1205,6 +1286,7 @@ class VentUstWindow(forms.WPFWindow):
             hints={u'Нагрев':u'Вход и выход симметричны по высоте.',
                    u'Охлаждение':u'Вход и выход симметричны по высоте. Дренаж у низа.',
                    u'Увлажнитель':u'Вход и дренаж симметричны по высоте.'}
+            if sec.get('no_drain'):hints[u'Охлаждение']=u'Вход и выход симметричны по высоте. Дренаж отключён.'
             self.pipeHint.Text=(hints[sec['type']],u'Размеры до оси, мм. Выберите трубу на модели или её строку слева.',
                                 u'Трубные соединители этой секции отключены.')[mode]
             items=VU.pipe_layout(self.pipe_cfg(),self.sel) if mode!=2 else []
@@ -1236,7 +1318,7 @@ class VentUstWindow(forms.WPFWindow):
                     role=p['role']
                     row=line()
                     label=TextBlock()
-                    label.Text=role
+                    label.Text=({u'Вход':u'Жидкость',u'Выход':u'Газ'}.get(role,role) if sec.get('dx') else role)
                     label.FontSize=12
                     label.Foreground=brush(20,117,129) if role==u'Вход' else brush(155,91,36) if role==u'Выход' else brush(77,94,105)
                     put(row,label,0)
@@ -1304,6 +1386,19 @@ class VentUstWindow(forms.WPFWindow):
         if sender.SelectedIndex==1:sec['supply_top']=True
         else:sec.pop('supply_top',None)
         self.refresh_pipes()
+        self.validate()
+        self.record()
+
+    def on_cool_option(self,sender,e):
+        if self.busy:return
+        sec=self.cfg['sections'][self.sel]
+        if sec['type']!=u'Охлаждение':return
+        self.record()
+        for flag,enabled in (('dx',self.chDX.IsChecked),('no_drain',not self.chDrain.IsChecked)):
+            if enabled:sec[flag]=True
+            else:sec.pop(flag,None)
+        self.pipe_role=None
+        self.refresh_pipes(True)
         self.validate()
         self.record()
 
@@ -1398,6 +1493,8 @@ class VentUstWindow(forms.WPFWindow):
                 s.pop('pipes',None)
                 s.pop('pipe_mode',None)
                 s.pop('supply_top',None)
+                s.pop('dx',None)
+                s.pop('no_drain',None)
             was_crossed=self.crossed()
             s['type']=self.cbSecType.SelectedItem
             if s['type']==VU.HX:s['hx']=self.cbHX.SelectedItem if self.cbHX.SelectedItem in VU.HX_KINDS else VU.HX_KINDS[0]
@@ -1442,6 +1539,21 @@ class VentUstWindow(forms.WPFWindow):
         self.recalc_len()
         self.refresh_sections(self.sel)
         self.validate()
+
+    def on_breezart(self,sender,e):
+        self.record()
+        if self.mode!=2:self.cache[self.mode]=(self.cfg,self.drafts,self.sel)
+        for key in (2,('supports',2,0),('supports',2,1)):self.cache.pop(key,None)
+        self.mode=2
+        self.cfg,exhaust=VU.breezart_6000()
+        self.drafts={VU.INSTALL_TYPES[1]:exhaust}
+        self.sel=0
+        self.target=self.pipe_role=None
+        self.push_to_fields()
+        self.refresh_sections(0)
+        self.validate()
+        self.record()
+        self.svLeft.ScrollToTop()
 
     def on_tmpl(self, sender, e):
         """Шаблон сборки — заменить состав секций."""
@@ -1495,6 +1607,8 @@ class VentUstWindow(forms.WPFWindow):
         errs, warns = VU.pair_checks(pair) if self.mode==2 else VU.checks(c)
         numeric=[self.tbW,self.tbH,self.tbD,self.tbMass,self.tbCurrent,self.tbPower,self.tbWall,self.tbCaseProfile,self.tbOverlap,self.tbSecQty,self.tbSecLen]
         for tag,fields in self.controls.items():
+            box,flex,inside=self.flex_ui[tag]
+            if box.Visibility==Visibility.Visible:numeric.append(flex)
             shape,cap,by,manual,pos,uref,du,vref,dv=self.air_ui[tag]
             if shape.IsEnabled:
                 numeric.append(fields[2])
@@ -1514,6 +1628,10 @@ class VentUstWindow(forms.WPFWindow):
             self.tbStatus.Foreground = C_OK
             sizes=u'Корпус  %s × %s × %s мм'%tuple(VU.fmt(pair[k]) for k in ('D','W','H'))
             lines.append(sizes+(u'   ·   '+VU.frame_report(self.base_row()) if self.mode==2 else u'   ·   '+VU.frame_report(c)))
+        if not errs and self.mode==2 and self.rows()[0].get('breezart6000'):
+            if VU._is_standard_6000(pair):
+                lines.append(u'Вставки 150 мм. Привязки штуцеров и слив Ø32 у F85 предварительные.')
+            else:lines.append(u'Сборка изменена. Сверьте с подбором Breezart.')
         if warns:
             lines.extend(warns)
         self.tbStatus.Text = u'\n'.join(lines)
@@ -1552,6 +1670,7 @@ class VentUstWindow(forms.WPFWindow):
         parts,_=VU.pair_solids(pair) if paired else VU.solids_plan(c)
         faces=[]
         panels={}
+        foot_holes={}
         nozzles=[]
         def shifted(o,u,a,v,b):return VU.offset(VU.offset(o,u,a),v,b)
         def circle(o,u,v,d):
@@ -1578,6 +1697,17 @@ class VentUstWindow(forms.WPFWindow):
                 hit=(idx,flow)
             if role=='end' and part['n'][2]:continue
             if role in ('blade','body','fabric','divider') and not part.get('holes'):continue
+            if role=='frame' and 'foot_polygon' in part:
+                u,v,n=part['u'],part['v'],part['n']
+                nz=self.project(n)[2]
+                if abs(nz)<.001:continue
+                o=VU.offset(part['c'],n,(-1 if nz>0 else 1)*part['d']/2.)
+                q=[self.project(shifted(o,u,x,v,y)) for x,y in part['foot_polygon']]
+                if part.get('foot_hole'):
+                    x,y,r=part['foot_hole']
+                    foot_holes[id(q)]=circle(shifted(o,u,x,v,y),u,v,2.*r)
+                faces.append((self.project(o)[2],q,role,None,abs(nz)))
+                continue
             # Продольные балки закрывают концы внутренних перемычек.
             if role=='frame' and part['b']<=rows[row][0]['frame_profile'] and self.project((0,0,1))[2]<0 and abs(self.project((1,0,0))[2])>.25:continue
             if role=='damper' and (part['drive']*self.project(part['u'])[2]>=0 or self.project(part['n'])[2]>0):continue
@@ -1652,14 +1782,34 @@ class VentUstWindow(forms.WPFWindow):
         for depth,base,cap,part,row in nozzles:allpts.extend(cap)
         xs,ys=[p[0] for p in allpts],[p[1] for p in allpts]
         k=min((width-72)/max(1,max(xs)-min(xs)),max(10,height-160)/max(1,max(ys)-min(ys)))*self.zoom
+        cx,cy=(min(xs)+max(xs))/2.,(min(ys)+max(ys))/2.
         def screen(q):
-            return Point(width/2.+(q[0]-(min(xs)+max(xs))/2.)*k,height/2.+(q[1]-(min(ys)+max(ys))/2.)*k)
+            return Point(width/2.+(q[0]-cx)*k,height/2.+(q[1]-cy)*k)
+        def perforated(q,hole):
+            from System.Windows.Media import PathGeometry,PathFigure,PolyLineSegment,FillRule
+            from System.Windows.Shapes import Path
+            line=Path()
+            geom=PathGeometry()
+            geom.FillRule=FillRule.EvenOdd
+            for boundary in (q,hole):
+                fig=PathFigure()
+                fig.StartPoint=screen(boundary[0])
+                fig.IsClosed=True
+                segment=PolyLineSegment()
+                for pt in boundary[1:]:segment.Points.Add(screen(pt))
+                fig.Segments.Add(segment)
+                geom.Figures.Add(fig)
+            line.Data=geom
+            return line
         colors={'rc':(174,184,214),'return':(201,176,136),'hx':(150,184,171),'far':STUB_RGB,'valve':(193,196,171),'frame':FRAME_RGB,'body':BODY_RGB,'stub':STUB_RGB,'fabric':(87,121,139),'end':BODY_RGB,
                 'damper':DAMP_RGB,'hole':(33,50,59)}
         on_top=[]
         for depth,q,role,i,light in sorted(faces,key=lambda item:(-1 if item[2]=='far' else 2 if item[2]=='damper' else 1 if item[2] in ('stub','hole','fabric','valve') else 0,-item[0])):
-            pg=Polygon()
-            for pt in q:pg.Points.Add(screen(pt))
+            if id(q) in foot_holes:
+                pg=perforated(q,foot_holes[id(q)])
+            else:
+                pg=Polygon()
+                for pt in q:pg.Points.Add(screen(pt))
             active=self.cbInst.SelectedIndex if paired else 0
             is_port=i is not None and i[0] in ('inlet','outlet')
             chosen=(self.target==(i[1],i[0])) if is_port else (self.target is None and i==(sel,active))
@@ -1685,6 +1835,14 @@ class VentUstWindow(forms.WPFWindow):
         signs=[]
         for o,n,u,v,prims,idx in (VU.pair_marks(pair) if paired else VU.marks(c)):
             if self.project(n)[2]>-.035:continue
+            if paired and n[2]>.9 and o[2]<pair['H']/2.:
+                # Верхний ярус перекрывает часть рисунка на крышке нижней секции.
+                upper,dy,dz=rows[1]
+                along=-self.project((0,1,0))[2]
+                if abs(along)>1.e-6:
+                    edge=dy-(1 if along>0 else -1)*upper['D']/2.
+                    dist=(edge-o[1])/along
+                    if dist>0. and abs(o[0]-dist*self.project((1,0,0))[2])<upper['W']/2.+.05*upper['W'] and o[2]-dist*self.project((0,0,1))[2]<pair['H']/2.:continue
             for pr in prims:
                 line=Polyline()
                 if pr[0]=='E':
@@ -1706,6 +1864,18 @@ class VentUstWindow(forms.WPFWindow):
                 if idx==-1:signs.append(line)
                 else:cv.Children.Add(line)
         for obj in on_top+signs:cv.Children.Add(obj)
+        for ring in parts:
+            port=ring.get('port')
+            if not port or not port.get('inside') or self.project(port['n'])[2]>=-.05:continue
+            for i in range(4):
+                o=VU.offset(port['c'],port['n'],port['depth'])
+                line=Polyline()
+                for x in (-.48,.48):
+                    line.Points.Add(screen(self.project(shifted(o,port['u'],x*port['w'],port['v'],((i+.5)/4.-.5)*port['h']))))
+                line.Stroke=brush(126,154,166)
+                line.StrokeThickness=1.6
+                line.IsHitTestVisible=False
+                cv.Children.Add(line)
         # Оболочка по касательным к двум проекциям окружности, торец и ободок.
         for depth,base,cap,part,row in sorted(nozzles,key=lambda it:-it[0]):
             tag=('pipe',part['section'],row,part['pipe_role'])
@@ -1785,7 +1955,7 @@ class VentUstWindow(forms.WPFWindow):
                     low=(not right,not upper),delta=(part['c'][1]-dy-(lo+hi)/2.,part['c'][2]-dz),
                     hole=(0.,0.),circle=True,diam=part['diam'],target=role,
                     labels=((u'Слева',u'Справа')[right],(u'Снизу',u'Сверху')[upper]),
-                    title=sec['type']+u'  ·  '+role+u'  ·  до оси трубы')
+                    title=sec['type']+u'  ·  '+({u'Вход':u'Жидкость',u'Выход':u'Газ'}.get(role,role) if sec.get('dx') else role)+u'  ·  до оси трубы')
 
     def focus_pipe(self,sender,e):
         if self.busy or sender.Tag[0] not in self.pipe_fields:return

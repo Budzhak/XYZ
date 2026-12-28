@@ -12,6 +12,7 @@ MM = 1.0 / 304.8
 INSTALL_TYPES = [u'Приточная',u'Вытяжная']
 TYPE_CODE = {u'Приточная':u'П',u'Вытяжная':u'В'}
 BODY_TYPES = [u'Напольная',u'Подвесная']
+FRAME_KINDS = (u'Рама из швеллеров',u'Ножки по секциям')
 CONN_SIDES = [u'Слева',u'Справа',u'Сверху',u'Сбоку слева',u'Сбоку справа']
 SERVICE_SIDES=(u'Правая',u'Левая')
 ENDS = [u'Патрубок',u'Гибкая вставка',u'Клапан с приводом',u'Клапан + вставка',u'Вставка + клапан']
@@ -254,6 +255,14 @@ def config_hash(cfg):
     import json
     data = dict(cfg)
     data.pop('D_manual', None)
+    # Отсутствие новых настроек и их исходные значения эквивалентны.
+    def normalized(q):
+        q=dict(q)
+        if not q.get('frame_kind'):q.pop('frame_kind',None)
+        if not q.get('plate_straight'):q.pop('plate_straight',None)
+        return q
+    data=normalized(data)
+    if 'tracks' in data:data['tracks']=[normalized(q) for q in data['tracks']]
     if any(q.get('case_profile') for q in cfg.get('tracks',[cfg])):data['end_panels']=1
     if any(s.get('hx')==u'Роторный' for q in cfg.get('tracks',[]) for s in q['sections']):
         data['rotor_symbol']=2
@@ -272,6 +281,7 @@ PIPE_SIDES=(u'Спереди',u'Сзади')
 def pipe_layout(cfg,index,span=None):
     sec,lo,hi=span if span else section_spans(cfg)[index]
     names=PIPE_TYPES.get(sec['type'],())
+    if sec['type']==u'Охлаждение' and sec.get('no_drain'):names=names[:2]
     h=cfg['H']
     settings=sec.get('pipes',{})
     out=[]
@@ -333,6 +343,12 @@ def pipe_parts(cfg):
             flow,idx=section_source(cfg,i,INSTALL_TYPES.index(cfg['inst']))
             name=u'%s · %02d · %s · %s'%(INSTALL_TYPES[flow],idx+1,sec['type'],p['role'])
             system='Sanitary' if p['role']==u'Дренаж' else 'DomesticColdWater' if sec['type']==u'Увлажнитель' else 'SupplyHydronic' if p['role']==u'Вход' else 'ReturnHydronic'
+            if sec['type']==u'Охлаждение' and sec.get('dx'):
+                prefix=u'F85' if cfg.get('breezart6000') else u'Охладитель'
+                if system!='Sanitary':
+                    system='Global'
+                    name=prefix+u' · '+(u'Жидкость · Вход' if p['role']==u'Вход' else u'Газ · Выход')+u' Ø'+fmt(p['diam'])
+                else:name=prefix+u' · Дренаж Ø'+fmt(p['diam'])+u' · уточнить'
             yield dict(role='pipe',c=base,n=(sign,0,0),d=p['length'],diam=p['diam'],section=i,
                        pipe_role=p['role'],name=name,system=system,inlet=p['role']==u'Вход')
 
@@ -360,7 +376,16 @@ def checks(cfg,physical=False):
         errs.append(u'Число элементов должно быть положительным. Длина секции за вычетом напуска — от 20 мм.')
     if abs(l-calc_length(cfg['sections'],cfg['overlap']))>0.001:
         errs.append(u'По секциям требуется %s мм. Нажмите «По секциям».' % fmt(calc_length(cfg['sections'],cfg['overlap'])))
-    if cfg['body']==BODY_TYPES[0]:
+    if cfg['body']==BODY_TYPES[0] and cfg.get('frame_kind')==1:
+        spans=section_spans(cfg)
+        limit=(min([w]+[hi-lo for sec,lo,hi in spans])-1.)/2.
+        if cfg['frame_h']<30.:
+            errs.append(u'Высота ножки должна быть не менее 30 мм.')
+        if limit<30.:
+            errs.append(u'Для четырёх ножек нужны ширина корпуса и длина каждой секции от 61 мм.')
+        elif not 30.<=cfg.get('frame_profile',0.)<=limit:
+            errs.append(u'Ширина полки ножки — от 30 до %s мм. Уточните ширину корпуса и длину самой короткой секции.'%fmt(limit))
+    elif cfg['body']==BODY_TYPES[0]:
         length,width,height,rail=frame_dims(cfg)
         if cfg.get('frame_auto',True) and cfg['frame_inset']<0:
             errs.append(u'Отступ рамы не может быть отрицательным.')
@@ -372,6 +397,8 @@ def checks(cfg,physical=False):
     for key,label in (('inlet',u'Вход'),('outlet',u'Выход')):
         p=cn[key]
         chamber=side_of(cn,key) not in CONN_SIDES[:2]
+        if p['kind'] in (1,3,4) and p.get('flex_length',100.)<8.:
+            errs.append(label+u' — для геометрии вставки с фланцами требуется длина от 8 мм.')
         if p['kind'] not in range(len(ENDS)) or min(p['w'],p['h'])<50:
             errs.append(label+u' — минимальный размер сечения 50 мм.')
             continue
@@ -398,6 +425,7 @@ def checks(cfg,physical=False):
 
 def frame_offsets(c):
     # От исходного вида спереди: слева -Y, справа +Y, спереди +X, сзади -X.
+    if c.get('frame_kind')==1:return 0.,0.,0.,0.
     if c.get('frame_auto',True):
         return 0.,0.,c['frame_inset'],c['frame_inset']
     if 'frame_edges' in c:return tuple(c['frame_edges'])
@@ -411,6 +439,8 @@ def frame_dims(c):
 
 def frame_report(cfg):
     if cfg['body']==BODY_TYPES[1]:return u'без рамы'
+    if cfg.get('frame_kind')==1:
+        return u'Ножки по секциям · %d шт. · высота %s мм'%(4*len(cfg['sections']),fmt(cfg['frame_h']))
     return u'Рама  %s × %s × %s мм'%tuple(fmt(k) for k in frame_dims(cfg)[:3])
 
 def param_plan(cfg):
@@ -428,6 +458,9 @@ def param_plan(cfg):
     add(u'db_Сторона обслуживания',SERVICE_SIDES[int(service_sign(cfg)!=direction(cfg))],'text')
     add(u'db_Каркас_Ширина профиля',cfg.get('case_profile',0.),'len')
     if cfg['body']==BODY_TYPES[0]:
+        if cfg.get('frame_kind')==1:
+            add(u'db_Рама_Тип',FRAME_KINDS[1],'text')
+            add(u'db_Рама_Количество ножек',float(4*len(secs)),'num')
         for label,value in zip((u'Длина',u'Ширина',u'Высота',u'Ширина профиля'),frame_dims(cfg)):
             add(u'db_Рама_'+label,value,'len')
         for label,value in zip((u'слева',u'справа',u'спереди',u'сзади'),frame_offsets(cfg)):
@@ -458,12 +491,18 @@ def param_plan(cfg):
     add(u'db_Состав секций',row,'text')
     for p in ports(cfg):
         label=u'Вход' if p['inlet'] else u'Выход'
-        add(u'db_'+label+u' установки',u'%s мм, %s, %s'%(air_label(p),ENDS[p['kind']],p['face']),'text')
+        info=u'%s мм, %s, %s'%(air_label(p),ENDS[p['kind']],p['face'])
+        if 'flex' in p['modules'] and p['flex_length']!=100.:info+=u' · L '+fmt(p['flex_length'])+u' мм'
+        if p.get('inside'):info+=u' · встроенный клапан'
+        add(u'db_'+label+u' установки',info,'text')
     cool = [s for s in secs if s['type'] == u'Охлаждение']
     if cool:
         add(u'db_Воздухоохладитель_Количество', float(sum([s['qty'] for s in cool])), 'num')
-        add(u'db_Тип охладителя', u'Охлаждение', 'text')
-        add(u'db_Воздухоохладитель_Тип', u'Охлаждение', 'text')
+        kind=u'Охлаждение'
+        if any(s.get('dx') for s in cool):
+            kind=u'Фреоновый' if all(s.get('dx') for s in cool) else u'Водяной и фреоновый'
+        add(u'db_Тип охладителя',kind,'text')
+        add(u'db_Воздухоохладитель_Тип',kind,'text')
 
     # --- увлажнитель
     hum = [s for s in secs if s['type'] == u'Увлажнитель']
@@ -526,13 +565,44 @@ def ports(cfg):
             face=u'Торец слева' if end<0 else u'Торец справа'
         # Порядок приставок от корпуса наружу, даже для входа.
         modules=(('stub',),('flex',),('valve',),('valve','flex'),('flex','valve'))[p['kind']]
-        depth=sum(200. if item=='valve' else 100. for item in modules)
-        yield dict(c=center,n=n,u=u,v=v,drive=drive,face=face,w=p['w'],h=p['h'],round=p.get('round',False),kind=p['kind'],depth=depth,
-                   modules=modules,supply=flow==0,inlet=actual=='inlet')
+        flex=p.get('flex_length',100.)
+        depth=sum(200. if item=='valve' else flex if item=='flex' else 100. for item in modules)
+        yield dict(c=center,n=n,u=u,v=v,drive=drive,face=face,w=p['w'],h=p['h'],round=p.get('round',False),kind=p['kind'],depth=depth,flex_length=flex,
+                   inside=bool(p.get('internal_valve') and p['kind']==1 and n[1] and not p.get('round')),modules=modules,supply=flow==0,inlet=actual=='inlet')
 
 
 def offset(pt,vec,dist):
     return tuple(pt[i]+vec[i]*dist for i in range(3))
+
+
+def section_feet(cfg,spans):
+    """Четыре гнутые ножки под каждой секцией. Контуры общие для RFA и 3D."""
+    sheet=3.
+    w=cfg['frame_profile']
+    h=cfg['frame_h']-sheet
+    if w<30. or h<27.:return
+    sole=w*70./130.
+    z=-cfg['H']/2.-cfg['frame_h']
+    r=min(15.,w*.1154,h*.1154)
+    def flange(c,u,n,cut):
+        # Второй сгиб начинается за листом первого, без наложения объёмов.
+        a=w-cut
+        x,y=a/2.,h/2.
+        return dict(role='frame',c=c,u=u,v=(0,0,1),n=n,a=a,b=h,d=sheet,
+                    foot_polygon=[(-x,-y),(sole-cut-x,-y),(x,y),(-x,y)],
+                    foot_hole=(w*.42-cut-x,h*.15,r))
+    for sec,lo,hi in spans:
+        for y,sy in ((lo,1),(hi,-1)):
+            for sx in (1,-1):
+                x=-sx*cfg['W']/2.
+                zc=z+sheet+h/2.
+                yield flange((x+sx*sheet/2.,y+sy*w/2.,zc),(0,sy,0),(sy,0,0),0.)
+                yield flange((x+sx*(w+sheet)/2.,y+sy*sheet/2.,zc),(sx,0,0),(0,-sx,0),sheet)
+                k=sole/2.
+                yield dict(role='frame',c=(x+sx*k,y+sy*k,z+sheet/2.),
+                           u=(1,0,0),v=(0,1,0),n=(0,0,1),a=sole,b=sole,d=sheet,
+                           foot_polygon=[(-k,-k),(k,-k),(k,k),(-k,k)],
+                           foot_hole=(0.,0.,min(9.,sole*.17)))
 
 
 def solids_plan(cfg):
@@ -559,7 +629,9 @@ def solids_plan(cfg):
             p=pp[0 if i==0 else 1]
             out[-1].update(holes=[(p['c'][0],p['c'][1]-(y0+y1)/2.,p['w'],p['h'])],
                            round_hole=p['round'],internal=True)
-    if cfg['body']==BODY_TYPES[0]:
+    if cfg['body']==BODY_TYPES[0] and cfg.get('frame_kind')==1:
+        out.extend(section_feet(cfg,spans))
+    elif cfg['body']==BODY_TYPES[0]:
         length,width,height,rail=frame_dims(cfg)
         left,right,front,back=frame_offsets(cfg)
         x0,x1,y0,y1,z=-half+back,half-front,-hl+left,hl-right,-hh-height
@@ -610,12 +682,20 @@ def solids_plan(cfg):
                 start+=200.
             elif item=='flex':
                 ring(start,start+3,20.,'stub')
-                ring(start+3,start+97,4.,'fabric')
-                ring(start+97,start+100,20.,'stub')
-                start+=100.
+                end=start+p['flex_length']
+                ring(start+3,end-3,4.,'fabric')
+                ring(end-3,end,20.,'stub')
+                start=end
             else:
                 ring(start,start+100,t,'stub')
                 start+=100.
+        if p['inside']:
+            x,y,z=p['c']
+            sign=p['n'][1]
+            depth=min(120.,abs(spans[0 if end_key=='inlet' else -1][2]-spans[0 if end_key=='inlet' else -1][1])*.8)
+            for i in range(4):
+                zz=z+p['h']*((i+.5)/4.-.5)
+                box('blade',x-p['w']/2.+2.,y-sign*4.,zz-2.,x+p['w']/2.-2.,y-sign*(4.+depth),zz+2.)
         for item in out[first:]:item['end_key']=end_key
     out.extend(pipe_parts(cfg))
     return out,spans
@@ -748,7 +828,7 @@ def marks(cfg):
                _section_prims(st,ln,width),i)
     for p in ports(cfg):
         if 'valve' not in p['modules']:continue
-        at=100. if p['modules'][0]=='valve' else 200.
+        at=100. if p['modules'][0]=='valve' else p['flex_length']+100.
         mid=offset(p['c'],p['n'],at)
         for axis,sign,width in ((p['u'],-p['drive'],p['w']), (p['v'],1,p['h'])):
             normal=tuple(sign*q for q in axis)
@@ -913,7 +993,15 @@ def _solid(fd, s):
             pts=[center+u*(sx*a)+v*(sy*b) for sx,sy in ((-1,-1),(1,-1),(1,1),(-1,1))]
             for i in range(4):ca.Append(d.Line.CreateBound(pts[i],pts[(i+1)%4]))
         caa.Append(ca)
-    contour(o,a2,b2,s.get('round'))
+    if 'foot_polygon' in s:
+        ca=d.CurveArray()
+        pts=[o+u*(x*MM)+v*(y*MM) for x,y in s['foot_polygon']]
+        for i in range(len(pts)):ca.Append(d.Line.CreateBound(pts[i-1],pts[i]))
+        caa.Append(ca)
+        x,y,r=s['foot_hole']
+        contour(o+u*(x*MM)+v*(y*MM),r*MM,r*MM,True)
+    else:
+        contour(o,a2,b2,s.get('round'))
     for x,y,w,h in s.get('holes',[]):
         contour(o+u*(x*MM)+v*(y*MM),w*MM/2.,h*MM/2.,s.get('round_hole'))
     return fd.FamilyCreate.NewExtrusion(True, caa, sp, s['d'] * MM)
@@ -976,6 +1064,12 @@ def build_family(cfg, fam_name, type_name_, path, app, doc, plugin_fop,
         try:
             fd.OwnerFamily.FamilyCategory = d.Category.GetCategory(fd, d.BuiltInCategory.OST_MechanicalEquipment)
             solids, spans = pair_solids(cfg) if paired else solids_plan(cfg)
+            floor_row=physical_rows(cfg)[0] if paired else cfg
+            lift=cfg['H']/2.+floor_row['frame_h'] if floor_row.get('frame_kind')==1 and floor_row['body']==BODY_TYPES[0] else 0.
+            if lift:
+                for s in solids:
+                    for part in ([s,s['port']] if 'port' in s else [s]):
+                        part['c']=offset(part['c'],(0,0,1),lift)
             ports,pipes = [],[]
             for part in solids:
                 if part['role']=='pipe':
@@ -988,21 +1082,21 @@ def build_family(cfg, fam_name, type_name_, path, app, doc, plugin_fop,
             made=[(add_connector(fd,ext,port),port) for ext,port in ports]
             fd.Regenerate()
             if paired:
-                for q,y,z in layout(cfg):seams(fd,q,y,z,True)
-            else:seams(fd,cfg)
+                for q,y,z in layout(cfg):seams(fd,q,y,z+lift,True)
+            else:seams(fd,cfg,0.,lift)
             rows=layout(cfg) if paired else [(cfg,0.,0.)]
             for row,(q,dy,dz) in enumerate(rows):
                 cover=None
                 if paired and row==0:
                     upper,shift,_=rows[1]
                     cover=(shift-upper['D']/2.,shift+upper['D']/2.)
-                for origin,nrm,u,v,prims,idx in panel_lines(q,dy,dz,paired,cover):
+                for origin,nrm,u,v,prims,idx in panel_lines(q,dy,dz+lift,paired,cover):
                     o=_xyz(origin)
                     sp=d.SketchPlane.Create(fd,d.Plane.CreateByNormalAndOrigin(_vec(nrm),o))
                     _draw_prims(fd,sp,o,_vec(u),_vec(v),nrm,prims)
             signs=pair_marks(cfg) if paired else marks(cfg)
             for origin,nrm,u,v,prims,idx in signs:
-                o = _xyz(origin)
+                o = _xyz(offset(origin,(0,0,1),lift))
                 sp=d.SketchPlane.Create(fd,d.Plane.CreateByNormalAndOrigin(_vec(nrm),o))
                 _draw_prims(fd,sp,o,_vec(u),_vec(v),nrm,prims)
             fd.Regenerate()
@@ -1326,7 +1420,7 @@ def pair_config(a,b):
                 name=a['name'] or u'Приточно-вытяжная установка '+a['model'],
                 W=max(a['W'],b['W']),H=a['H']+b['H'],D=right-left,
                 shift=-(left+right)/2.,tracks=[a,b])
-    if plate_pair(a,b):result['crossed']=True
+    if plate_pair(a,b) and not a.get('plate_straight'):result['crossed']=True
     return result
 
 
@@ -1408,13 +1502,14 @@ def pair_params(c):
         for k,val,kind in subset:
             if i==0 and k.startswith(u'db_Рама_'):
                 if k==u'db_Рама_Длина':val=frame_dims(lower)[0]
+                if k==u'db_Рама_Количество ножек':val=float(4*len(lower['sections']))
                 pairs.append((k,val,kind))
             if k in keys:
                 if c.get('crossed') and k!=keys[0]:
                     val+=u', верхний ярус' if k==keys[1] else u', нижний ярус'
                 pairs.append((k+u' · '+label,val,kind))
         pairs.append((u'db_Длина · '+label,q['D'],'len'))
-    return pairs,warns
+    return _catalog_params(c,pairs),warns
 
 
 def pair_solids(c):
@@ -1506,3 +1601,67 @@ def pair_marks(c):
         prims=_fit_prims(symbol,length,c['W']-2*rim,.12*min(length,c['W']-2*rim))
         yield ((0,c['shift'],c['H']/2.+.3),(0,0,1),(0,1,0),(-1 if rotor else 1,0,0),prims,-1)
 
+
+
+def breezart_6000():
+    # https://breezart.ru/selahu/sheetsbd/6000_Aqua_RP_F-BC.pdf
+    # Вылеты и координаты без размерных линий взяты для координации.
+    def sec(ty,l,**kw):
+        return dict(type=ty,qty=1,len=float(l),**kw)
+    def stub(y,z,d,l=100.):
+        return dict(y=float(y),z=float(z),diam=float(d),length=float(l))
+    a,b=pair_track(0),pair_track(1)
+    a.update(maker=u'Breezart',model=u'6000 Aqua RP F-BC',name=u'Приточно-вытяжная установка Breezart 6000 Aqua RP F-BC',breezart6000=1,current=9.9,mass=650.,power=6.5,
+        frame_h=160.,frame_inset=0.,plate_straight=True,frame_kind=1,frame_profile=130.,case_profile=40.,service_sign=1)
+    a['sections']=[sec(u'Фильтр',700),sec(HX,1620,hx=HX_KINDS[0]),
+        sec(u'Нагрев',470,pipe_mode=1,pipes={u'Вход':stub(135,410,32),u'Выход':stub(110,585,32)}),
+        sec(u'Охлаждение',470,dx=True,pipe_mode=1,pipes={u'Вход':stub(180,715,12.7),u'Выход':stub(130,345,28.575),u'Дренаж':stub(290,75,32)}),
+        sec(u'Вентилятор',700)]
+    b['sections']=[sec(u'Фильтр',470),sec(HX,1620,hx=HX_KINDS[0]),sec(u'Вентилятор',700)]
+    for track,h in ((a,890.),(b,700.)):
+        track.update(W=1250.,H=h,D=calc_length(track['sections']),wall=1.)
+        for key in AIR_KEYS:track['conn'][key]=dict(kind=1,w=800.,h=500.,flex_length=150.)
+    a['conn']['inlet'].update(manual=True,dv=290.,du=225.)
+    a['conn']['inlet']['internal_valve']=b['conn']['outlet']['internal_valve']=True
+    return pair_config(a,b)['tracks']
+
+def _catalog_params(c,params):
+    a,b=c['tracks']
+    if not a.get('breezart6000'):return params
+    params=[p for p in params if p[0]!=u'db_Вентилятор_Электродвигатель_Тип']
+    if not _is_standard_6000(c):
+        return params+[(u'db_ПВУ_Уточнить',u'Изменённая комплектация. Сверить параметры и присоединения с подбором.','text')]
+    values={u'db_Фильтр1_Тип':u'Приток G4 · 800-540-300-8',u'db_Тип охладителя':u'Фреоновый',u'db_Воздухоохладитель_Тип':u'F85 · фреоновый',
+        u'db_Воздухонагреватель1_Тип':u'W85 · водяной',u'db_Рекуператор_Тип':u'Пластинчатый противоточный RP',
+        u'ADSK_Примечание':SERVICE_SIDES[int(service_sign(a)!=direction(a))]+u' сторона обслуживания. Корпус 3960 × 1250 × 1590 мм. На опорах 1750 мм. Привязки патрубков предварительные.'}
+    params=[(k,values.get(k,val),kind) for k,val,kind in params]
+    params.extend([(u'db_Фильтр2_Тип',u'Вытяжка G4 · 800-540-300-8','text'),(u'db_Фильтр2_Количество',1.,'num'),
+        (u'db_ПВУ_Высота с опорами',1750.,'len'),(u'db_ПВУ_Длина с гибкими вставками',4260.,'len'),
+        (u'db_ПВУ_Вентиляторы',u'Приток и вытяжка EC · 2 × 3,2 кВт · 3200 об/мин','text'),
+        (u'db_ПВУ_Электропитание',u'380 В · 6,5 кВт макс. · 9,9 А макс.','text'),
+        (u'db_ПВУ_Расход по карточке',u'6000 м³/ч · рабочая точка по подбору','text'),
+        (u'db_ПВУ_Присоединения',u'Вода 1¼″ НР · жидкость ½″ · газ 1⅛″ · дренаж Ø32 мм','text'),
+        (u'db_ПВУ_Уточнить',u'Отметки осей, вылет вставок и труб, выход дренажа, привязки опор. Сверить до монтажа.','text'),
+        (u'db_ПВУ_Паспорт',u'https://breezart.ru/selahu/sheetsbd/6000_Aqua_RP_F-BC.pdf','text')])
+    return params
+
+def _is_standard_6000(c):
+    if not c.get('tracks') or not c['tracks'][0].get('breezart6000'):return False
+    a,b=c['tracks']
+    if c.get('crossed') or a.get('frame_kind')!=1 or a['body']!=BODY_TYPES[0]:return False
+    default=breezart_6000()
+    for current,ref in zip((a,b),default):
+        if any(current.get(k)!=ref.get(k) for k in ('maker','model','H','W','D','power','mass','current','case_profile','wall')):return False
+        if current is a and any(current.get(k)!=ref.get(k) for k in ('frame_h','frame_profile')):return False
+        if current.get('overlap',0.)!=0.:return False
+        if any(s.get('no_drain') for s in current['sections']):return False
+        if len(current['sections'])!=len(ref['sections']):return False
+        for sec,original in zip(current['sections'],ref['sections']):
+            if any(sec.get(k)!=original.get(k) for k in ('type','hx','len','qty','dx','pipe_mode')):return False
+            for role,opt in original.get('pipes',{}).items():
+                if any(sec.get('pipes',{}).get(role,{}).get(k)!=opt[k] for k in ('diam','length')):return False
+        for key in AIR_KEYS:
+            p=current['conn'][key]
+            if p.get('flex_length',100.)!=150. or bool(p.get('internal_valve'))!=bool(ref['conn'][key].get('internal_valve')):return False
+            if p.get('round') or p['kind']!=1 or p['w']!=800. or p['h']!=500. or side_of(current['conn'],key) not in CONN_SIDES[:2]:return False
+    return True
