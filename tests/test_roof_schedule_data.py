@@ -32,11 +32,17 @@ def create(c,length=None,edits=None,selection=equipment):
 
 
 class ScheduleDataTests(unittest.TestCase):
+    def test_schedule_numbers_respect_legacy_names(self):
+        taken = {'кровельная рама р-01 · п1', 'рама р-02 · п1'}
+        self.assertEqual(schedule_data.available_name('П1', taken), 'Рама Р-03 · П1')
+        self.assertEqual(schedule_data.available_name('П2', taken), 'Рама Р-01 · П2')
+
     def test_all_series_keep_real_counts(self):
         for c in cards+[None]:
             p,config=create(c)
             rows=p['rows']
             self.assertTrue(p['preliminary'])
+            self.assertEqual(p['title'], 'Рама · ' + p['card'])
             self.assertEqual(len(config['items']),sum(r['qty'] for r in rows))
             self.assertEqual([r['pos'] for r in rows],['%02d'%i for i in range(1,len(rows)+1)])
             self.assertTrue(all(r['sku'].startswith('0') and r['unit']=='шт.' and r['refs'] and r['source'] for r in rows))

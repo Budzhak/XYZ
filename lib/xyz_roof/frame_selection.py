@@ -233,7 +233,7 @@ def read_selection(doc, ids):
                 continue
             typ = doc.GetElement(e.GetTypeId())
             if _part_of_frame(e, typ):
-                warnings.append('Пропущен %s. Кровельная рама или её деталь.' % key)
+                warnings.append('Пропущен %s. Рама или её деталь.' % key)
                 continue
             family = getattr(typ, 'FamilyName', '') or ''
             name = ('%s %s' % (family, e.Name)).strip()

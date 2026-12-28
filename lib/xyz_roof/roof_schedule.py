@@ -267,13 +267,8 @@ def _available(doc, data, binding):
         except Exception:
             continue
     base = re.sub(r'[\\/:{}\[\]|;<>?~\x60\r\n]', '_', _label(data))[:94]
-    i = 1
-    while True:
-        name = 'Кровельная рама Р-%02d · %s' % (i,base)
-        if name.lower() not in taken:
-            break
-        i += 1
-    return name, found
+    from . import schedule_data
+    return schedule_data.available_name(base, taken), found
 
 
 def _figures(data,folder):
@@ -400,7 +395,7 @@ def _commit(doc, payload, binding, name, target, paths):
         if not tag or tag['binding'] != binding or not _safe(target) or tag['snapshot'] != _signature(target):
             raise ValueError('Ведомость изменена вручную, обновление отменено.')
     lines = _lines(payload)
-    tr = DB.Transaction(doc,'XYZ · Ведомость кровельной рамы')
+    tr = DB.Transaction(doc,'XYZ · Ведомость рамы')
     try:
         if tr.Start() != DB.TransactionStatus.Started:
             raise ValueError('Revit не начал создание ведомости.')
@@ -444,7 +439,7 @@ def create_or_update(doc, ui, payload):
             options.append('Обновить · %s · %s · %s' % (_element_name(v), data['card'], _dims(data)))
         options.append('Отмена')
         answer = forms.alert('У этого оборудования уже есть ведомость. Обновление отразится и на листах.',
-                             title='Кровельные рамы', options=options)
+                             title='Рама', options=options)
         if not answer or answer==options[-1]:
             return
         if answer!=options[0]:
@@ -453,7 +448,7 @@ def create_or_update(doc, ui, payload):
     try:
         ui.RequestViewChange(result)
     except Exception:
-        forms.alert('Ведомость готова. Откройте в диспетчере проекта «%s».' % _element_name(result), title='Кровельные рамы')
+        forms.alert('Ведомость готова. Откройте в диспетчере проекта «%s».' % _element_name(result), title='Рама')
 
 
 def _saved_view(doc,active,ids):

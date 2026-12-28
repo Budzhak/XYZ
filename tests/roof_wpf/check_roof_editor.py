@@ -18,6 +18,14 @@ def test():
     eq = dict(id=101,name='Unit',mass_kg=215.,kind='Оборудование',equipment=True,
               bounds=[-469.5,-385.5,0.,469.5,385.5,1695.],
               triangles=[[[-469.5,-385.5,0.],[469.5,-385.5,0.],[469.5,385.5,1695.]]])
+    manual = Editor(dict(items=[eq],warnings=[],gap=None,ready=False),theme)
+    try:
+        assert manual.window.Title.startswith('Рама · ')
+        assert manual.surface.Items[0].Content == 'Уточнить тип основания'
+        assert 'до основания' in manual.roof.Text
+        assert 'вручную' in manual.roof.ToolTip
+    finally:
+        manual.window.Close()
     editor = Editor(dict(items=[eq],warnings=[],gap=700.,ready=False),theme)
     try:
         def bases():

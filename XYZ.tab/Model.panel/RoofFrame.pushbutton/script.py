@@ -73,4 +73,4 @@ if __name__ == '__main__':
     except Exception as exc:
         import traceback
         forms.alert(u'Не удалось выполнить команду.\n%s' % exc,
-                    expanded=traceback.format_exc(), title=u'Кровельные рамы')
+                    expanded=traceback.format_exc(), title=u'Рама')

@@ -1,9 +1,10 @@
 title:
-  ru: Кровельные рамы
-  en_us: Roof frames
+  ru: Рама
+  en_us: Frame
 tooltip:
   ru: |-
     Выделите оборудование или участок трассы вместе с арматурой.
+    Для рамы со стойками на техэтаже задайте высоту до основания вручную.
     Сравните рамы H, L, S, без стоек и свою раму db.
     Щёлкните по детали, чтобы заменить её. Shift выбирает группу, Ctrl добавляет или исключает деталь.
     Скрывайте детали в 3D или исключайте из состава с зависимым крепежом.
@@ -11,6 +12,6 @@ tooltip:
     В «Узлах 3D» можно приблизить крепёж и опоры. В «Альбоме» — сравнить с Termoclip.
     На вкладке «Комплектация» создайте отдельную ведомость рамы со схемами. На открытой ведомости запустите команду повторно для подсветки позиций.
     Размещение доступно для исправленного семейства db в проекте.
-  en_us: Compare Termoclip layouts, edit selected parts in 3D, or place the original db family.
+  en_us: Select equipment on a technical floor or roof. Compare Termoclip layouts, edit selected parts in 3D, or place the original db family.
 author: db
-version: 0.4.6
+version: 0.4.7

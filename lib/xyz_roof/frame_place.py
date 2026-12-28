@@ -190,7 +190,7 @@ def place(doc, origin, angle, l, b, h, n, dx=0., dy=0., dz=0., dry_run=False):
         raise ValueError(u'В проекте нет уровней для установки рамы.')
     bottom = target.Z - h / _MM
     level = min(levels, key=lambda x: (abs(x.ProjectElevation - bottom), x.ProjectElevation))
-    tx = DB.Transaction(doc, u'Установить кровельную раму db')
+    tx = DB.Transaction(doc, u'Установить раму db')
     try:
         if tx.Start() != DB.TransactionStatus.Started:
             raise ValueError(u'Не удалось начать установку рамы.')

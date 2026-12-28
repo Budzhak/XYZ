@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Build the small schematic meshes for the XYZ roof frame editor (Python 3).
+"""Build the small schematic meshes for the XYZ frame editor (Python 3).
 No CAD files required. Distances are mm. Anchors are contact planes in assembly.py.
 """
 from math import cos, sin, pi

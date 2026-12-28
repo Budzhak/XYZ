@@ -17,6 +17,17 @@ _NAMES = {'09386004':'Опора TSS A 480×480', '09386008':'Опора 335×18
           '09380003':'Скоба 41×62 4F3', '09380005':'Скоба 41×124 4F3'}
 
 
+def available_name(base, taken):
+    """Имена видов в taken приведены к нижнему регистру, включая ведомости до 0.4.7."""
+    i = 1
+    while True:
+        name = 'Рама Р-%02d · %s' % (i, base)
+        key = name.lower()
+        if key not in taken and 'кровельная ' + key not in taken:
+            return name
+        i += 1
+
+
 def renumber(items):
     counts={}
     for p in items:
@@ -178,6 +189,6 @@ def build(config,layout,selection,modified,red_beams=False):
         notes.append('Часть выделенных элементов пропущена.')
     if any(not r['sku'] for r in rows):notes.append('Не все артикулы определены. Проверить длины заготовок.')
     notes.append('Раскрой по эскизу. Длина заготовки до 6000 мм не определяет допустимый пролёт. Сверить с производителем.')
-    return dict(schema=1,red_beams=bool(red_beams),key=key,title='Кровельная рама · '+code, card=code,series=card['series'] if card else 'db',
+    return dict(schema=1,red_beams=bool(red_beams),key=key,title='Рама · '+code, card=code,series=card['series'] if card else 'db',
                 dimensions_mm=[l,b,h],shift_mm=[dx,dy,dz],turn_deg=turn,equipment=eq,modified=bool(modified),
                 preliminary=True,notes=notes,rows=rows,drawing=drawing,quantity_warning=audit[0] if audit else '')

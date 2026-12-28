@@ -85,8 +85,8 @@ class Editor(object):
         self.scene=Scene(self,items)
         self.detail=Detail(self)
         self.gap=data.get('gap')
-        self.roof.Text=('До горизонтальной кровли под центром %s мм.'%mm(self.gap) if self.gap is not None else 'Высота задана вручную. Кровля не найдена.')
-        self.roof.ToolTip='Проверяется верхняя грань кровли в текущей модели. Перекрытия и связи не учитываются.'
+        self.roof.Text=('До горизонтальной кровли под центром %s мм.'%mm(self.gap) if self.gap is not None else 'Проверьте высоту рамы до основания.')
+        self.roof.ToolTip='Автоматически учитывается только горизонтальная кровля в текущей модели. Для рамы на перекрытии задайте высоту H вручную.'
         known=[i['mass_kg'] for i in items if i['mass_kg'] is not None]
         self.known=sum(known) if known else None
         self.skipped=any(note.startswith(('Пропущен','Не прочитан')) or 'Часть геометрии' in note for note in data['warnings'])
