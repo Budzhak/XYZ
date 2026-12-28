@@ -166,6 +166,7 @@ Links lead to the detailed docs (in Russian), **▶** — to a short animation.
 | <img src="docs/img/icons_bg/Наименования.png" width="32"> | [Naming](docs/Кнопки/Наименования.md) | fills name, section and sort-key parameters from rule templates, with a before/after preview | [▶](docs/img/gif/Наименования.gif) |
 | <img src="docs/img/icons_bg/Объёмы.png" width="32"> | [Space Volumes](docs/Кнопки/Объёмы.md) | masses from MEP spaces, view colouring by a parameter, legends with totals | [▶](docs/img/gif/Объёмы.gif) |
 | <img src="XYZ.tab/Model.panel/AirBal.pushbutton/icon.png" width="32"> | **Air Balance** | Compare supply and exhaust flows at air terminals with the design values for each space. Review imbalances and transfer air through doors. | |
+| <img src="XYZ.tab/Model.panel/RoofFrame.pushbutton/icon.png" width="32"> | [Roof frames](docs/roof-frames/README.md) | Preview a layout, edit parts in 3D and create a separate illustrated schedule. The dialog and guide are in Russian. | |
 
 ### Explode
 

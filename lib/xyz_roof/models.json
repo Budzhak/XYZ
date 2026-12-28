@@ -1,0 +1,40 @@
+{
+  "models": {
+    "09369102": {
+      "geometry": true
+    },
+    "09253003": {
+      "geometry": true
+    },
+    "09376002": {
+      "geometry": false
+    },
+    "09381003": {
+      "geometry": false
+    },
+    "09384003": {
+      "geometry": true
+    },
+    "09379004": {
+      "geometry": true
+    },
+    "09379005": {
+      "geometry": true
+    },
+    "09386004": {
+      "geometry": true
+    },
+    "09374001": {
+      "geometry": true
+    },
+    "09369002": {
+      "geometry": true
+    },
+    "09371101": {
+      "geometry": true
+    },
+    "09380005": {
+      "geometry": true
+    }
+  }
+}

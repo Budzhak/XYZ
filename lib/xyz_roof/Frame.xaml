@@ -1,0 +1,148 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Кровельные рамы · 0.4.5" Width="1360" Height="926" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="#F4F6F4" Foreground="#1B2820">
+<Window.Resources><ResourceDictionary>
+<ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
+<Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+<Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Setter Property="Margin" Value="0,3,6,6"/><Setter Property="MinWidth" Value="60"/></Style>
+<Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="#53685A"/><Setter Property="Margin" Value="0,4,0,6"/></Style>
+<Style x:Key="Cap" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,6"/></Style>
+</ResourceDictionary></Window.Resources>
+<DockPanel Background="#F4F6F4">
+<Border DockPanel.Dock="Top" Background="#1E2A22" Padding="18,12"><StackPanel>
+<TextBlock Text="Кровельные рамы  ·  0.4.5" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
+<TextBlock x:Name="caption" Foreground="#C3E7CE" Margin="0,4,0,0" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+</StackPanel></Border>
+<DockPanel DockPanel.Dock="Bottom" Margin="14,0,14,12">
+<StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="applyFrame" Content="Установить раму db" IsDefault="True" MinWidth="165" IsEnabled="False"/><Button x:Name="cancelFrame" Content="Закрыть" IsCancel="True" Margin="8,0,0,0"/></StackPanel>
+<TextBlock x:Name="footer" Margin="0,0,12,0" Foreground="#675026" FontSize="12"/>
+</DockPanel>
+<Grid Margin="12"><Grid.ColumnDefinitions><ColumnDefinition Width="344"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+<Border Background="White" CornerRadius="9" Padding="14" BorderBrush="#DDE3DE" BorderThickness="1">
+<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,6,0">
+<TextBlock Text="Компоновка" Style="{StaticResource Cap}"/>
+<ComboBox x:Name="mode" MinHeight="31" Margin="0,0,0,10"><ComboBoxItem Content="H · усиленная рама"/><ComboBoxItem Content="Своя рама db · профиль 41×41"/><ComboBoxItem Content="L · рама на опорах 335"/><ComboBoxItem Content="S · рама на опорах 480"/><ComboBoxItem Content="Без стоек · опоры 335"/></ComboBox>
+<StackPanel x:Name="byCard">
+<TextBlock Text="Карта производителя" Style="{StaticResource Cap}"/>
+<ComboBox x:Name="card" MinHeight="30"/>
+<TextBlock x:Name="reason" Style="{StaticResource Hint}"/>
+<Button x:Name="fourFeet" Margin="0,0,6,7" MinHeight="27" Content="Оставить 4 опоры под блоком" ToolTip="Убрать все промежуточные пары со стойками, траверсами и крепежом. Подогнать посадку под выделение. Получится индивидуальный эскиз без паспортной нагрузки."/>
+</StackPanel>
+<TextBlock x:Name="dimensionLabel" Style="{StaticResource Cap}"/>
+<UniformGrid Columns="3"><TextBlock Text="Длина L"/><TextBlock Text="Ширина B"/><TextBlock Text="Высота H"/>
+<TextBox x:Name="len"/><TextBox x:Name="wid"/><TextBox x:Name="hei"/></UniformGrid>
+<TextBlock x:Name="roof" Style="{StaticResource Hint}"/>
+<TextBlock Text="Основание" Style="{StaticResource Cap}"/>
+<ComboBox x:Name="surface" SelectedIndex="0" MinHeight="28" Margin="0,0,6,5"><ComboBoxItem Content="Уточнить тип кровли"/><ComboBoxItem Content="Мягкая кровля"/><ComboBoxItem Content="Твёрдое основание"/></ComboBox>
+<TextBlock Text="Расчётная нагрузка на раму, кг"/>
+<TextBox x:Name="load" ToolTip="Введите общую проектную нагрузку с учётом воздействий. Масса оборудования сама по себе её не определяет."/>
+<TextBlock x:Name="mass" Style="{StaticResource Hint}"/>
+<Button x:Name="custom" Content="Подобрать по выделению" Margin="0,0,6,6" ToolTip="Отменить замены, проверить обе ориентации и подобрать карту для выбранной высоты."/>
+<StackPanel x:Name="byHand" Visibility="Collapsed">
+<TextBlock Text="Верхние траверсы, шт."/>
+<ComboBox x:Name="count" MinHeight="30" Margin="0,3,0,8"><ComboBoxItem Content="2"/><ComboBoxItem Content="3"/><ComboBoxItem Content="4"/></ComboBox>
+<TextBlock Text="Оси по краям отступают на 55 мм. Промежуточные траверсы распределяются равномерно." Style="{StaticResource Hint}"/>
+</StackPanel>
+<Separator Margin="0,10"/>
+<TextBlock Text="Сдвиг рамы относительно выделения, мм" Style="{StaticResource Cap}"/>
+<UniformGrid Columns="3"><TextBlock Text="По длине L"/><TextBlock Text="По ширине B"/><TextBlock Text="Вверх Z"/>
+<TextBox x:Name="dx" Text="0"/><TextBox x:Name="dy" Text="0"/><TextBox x:Name="dz" Text="0"/></UniformGrid>
+<TextBlock Text="При нулевом сдвиге рама по центру выделения, её верх на уровне самой низкой точки. Для сдвига вниз введите минус." Style="{StaticResource Hint}"/>
+<Button x:Name="turn" Content="Повернуть раму на 90°" Margin="0,4,0,2"/>
+<Button x:Name="reset" Content="Сбросить все настройки рамы" Margin="0,4,0,0"/>
+<TextBlock x:Name="summary" Style="{StaticResource Hint}"/>
+<CheckBox x:Name="approve" Visibility="Collapsed" Margin="0,7,0,0"><TextBlock Text="Размеры и положение проверены" MaxWidth="244"/></CheckBox>
+</StackPanel></ScrollViewer></Border>
+<Border Grid.Column="1" Background="White" CornerRadius="9" Padding="12" BorderBrush="#DDE3DE" BorderThickness="1" Margin="10,0,0,0">
+<DockPanel>
+<StackPanel DockPanel.Dock="Top"><TextBlock x:Name="headline" FontSize="18" FontWeight="SemiBold"/>
+<TextBlock x:Name="subtitle" Style="{StaticResource Hint}"/></StackPanel>
+<Border DockPanel.Dock="Top" x:Name="notice" Padding="10,6" CornerRadius="5" Margin="0,0,0,6" Background="#FFF4DC">
+<TextBlock x:Name="loadInfo" FontSize="13" Foreground="#7C490D" LineHeight="17"/>
+</Border>
+<TabControl x:Name="tabs" Background="White" BorderBrush="#DDE3DE">
+<TabItem Header="Рама в 3D"><DockPanel>
+<WrapPanel DockPanel.Dock="Top" Margin="6"><Button x:Name="iso" Content="3D"/><Button x:Name="top" Content="Сверху"/><Button x:Name="front" Content="Спереди"/><Button x:Name="side" Content="Сбоку"/><Button x:Name="fit" Content="Вписать"/>
+<CheckBox x:Name="dimensions" Content="Размеры" Margin="14,6,6,6" IsChecked="True"/>
+<CheckBox x:Name="fixings" Content="Крепёж" ToolTip="Показывать доступный крепёж на схеме" IsChecked="True" Margin="6,6,6,6"/>
+<CheckBox x:Name="redBeams" Content="Красные балки" ToolTip="Окрашивает балки и траверсы в 3D, узлах и ведомости. Материалы семейства Revit не меняются." IsChecked="False" Margin="6,6,6,6"/>
+<CheckBox x:Name="axes" Content="Стрелки сдвига" IsChecked="True" Margin="6,6,0,6"/></WrapPanel>
+<StackPanel DockPanel.Dock="Bottom" Margin="8,4,8,7">
+<Border x:Name="partBox" CornerRadius="6" Background="#EEF5F0" BorderBrush="#CFE3D4" BorderThickness="1" Padding="9,7" Margin="0,0,0,5">
+<StackPanel>
+<Grid><Grid.ColumnDefinitions><ColumnDefinition Width="1.08*"/><ColumnDefinition Width="1.13*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+<StackPanel Margin="0,0,8,0"><TextBlock Text="Деталь на схеме" FontSize="12" Margin="0,0,0,3" Foreground="#315240"/>
+<ComboBox x:Name="piece" MinHeight="29" MaxDropDownHeight="320" ToolTip="Щёлкните по детали в 3D или выберите её здесь."/></StackPanel>
+<StackPanel Grid.Column="1" Margin="0,0,8,0"><TextBlock Text="Вариант" FontSize="12" Margin="0,0,0,3" Foreground="#315240"/>
+<ComboBox x:Name="replace" MinHeight="29" MaxDropDownHeight="260"/></StackPanel>
+<StackPanel Grid.Column="2" VerticalAlignment="Bottom"><CheckBox x:Name="every" Content="Все однотипные" Margin="3,0,0,3"/>
+<StackPanel Orientation="Horizontal"><Button x:Name="undo" Padding="10,2" MinHeight="27" Content="Назад" ToolTip="Отменить последнюю замену или исключение"/><Button x:Name="clearEdits" Padding="9,2" MinHeight="27" Content="Сбросить" Margin="4,0,0,0" ToolTip="Вернуть исходную комплектацию"/></StackPanel></StackPanel>
+</Grid>
+<WrapPanel Margin="0,6,0,0">
+<Button x:Name="hidePart" MinHeight="26" Padding="10,2" Content="Скрыть в 3D" ToolTip="Только на вкладке «Рама в 3D». Состав не изменится."/>
+<Button x:Name="showPart" MinHeight="26" Padding="10,2" Margin="4,0,10,0" Content="Показать всё" ToolTip="Снять скрытие деталей и включить показ крепежа."/>
+<Button x:Name="excludePart" MinHeight="26" Padding="10,2" Content="Исключить из состава" ToolTip="Исключить выбранное с зависимыми деталями. Исправленная схема доступна только для просмотра."/>
+<Button x:Name="restorePart" MinHeight="26" Padding="10,2" Margin="4,0,0,0" Content="Вернуть исключённые" ToolTip="Вернуть все исключённые детали с сохранением замен."/>
+</WrapPanel>
+<TextBlock x:Name="partInfo" Margin="0,4,0,0" Foreground="#30533B" FontSize="12" LineHeight="16"/>
+</StackPanel></Border>
+<DockPanel><TextBlock DockPanel.Dock="Left" Text="Прозрачность выделения" Margin="0,0,9,0"/><TextBlock x:Name="pct" DockPanel.Dock="Right" Width="48" TextAlignment="Right"/><Slider x:Name="opacity" Minimum="0" Maximum="100" Value="72" VerticalAlignment="Center"/></DockPanel>
+<TextBlock x:Name="guide" Style="{StaticResource Hint}"/>
+</StackPanel>
+<Grid ClipToBounds="True">
+<Border x:Name="pad" Background="#F3F7F5" ClipToBounds="True"><Viewport3D x:Name="view" IsHitTestVisible="False" ClipToBounds="True"/></Border>
+<Canvas x:Name="overlay" ClipToBounds="True"/>
+</Grid>
+</DockPanel></TabItem>
+<TabItem Header="Комплектация" x:Name="billTab"><DockPanel>
+<Border DockPanel.Dock="Top" Background="#EEF5F0" BorderBrush="#CFE3D4" BorderThickness="1" CornerRadius="6" Padding="12,9" Margin="8,8,8,2">
+<DockPanel><Button x:Name="expandBill" DockPanel.Dock="Right" Content="Открыть крупно" VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="Просмотр обеих схем и позиций в отдельном окне"/>
+<Button x:Name="makeSchedule" DockPanel.Dock="Right" Content="Ведомость в Revit" MinWidth="158" VerticalAlignment="Center" IsEnabled="False" ToolTip="Закрыть редактор и перейти к отдельной ведомости в проекте. Рама не размещается."/>
+<StackPanel Margin="0,0,12,0"><TextBlock x:Name="scheduleHint" FontWeight="SemiBold" Foreground="#205839" />
+<CheckBox x:Name="illustrate" IsChecked="True" Margin="0,4,0,0" Content="Включить обе схемы в ведомость" ToolTip="Схемы встроены в ведомость. В проекте не создаются экземпляры деталей."/></StackPanel>
+</DockPanel></Border>
+<Expander DockPanel.Dock="Bottom" Margin="10,4,8,6" Header="Примечания, исключённые детали и исходная карта" Foreground="#315240">
+<ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="155"><TextBlock x:Name="parts" Margin="8,4,8,8" FontSize="13" LineHeight="21"/></ScrollViewer></Expander>
+<ContentControl x:Name="billHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+</DockPanel></TabItem>
+<TabItem Header="Выделение"><ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock x:Name="list" Margin="15" FontSize="14" LineHeight="23"/></ScrollViewer></TabItem>
+<TabItem Header="Узлы 3D" x:Name="nodeTab"><DockPanel>
+<DockPanel DockPanel.Dock="Top" Margin="9,9,9,4">
+<Button x:Name="nodeFit" DockPanel.Dock="Right" Content="Вписать" Margin="8,0,0,0"/>
+<ComboBox x:Name="nodeMenu" MinHeight="30"/>
+</DockPanel>
+<WrapPanel DockPanel.Dock="Top" Margin="8,2,8,7">
+<CheckBox x:Name="highlight" Content="Выделить крепёж" IsChecked="True" Margin="0,6,16,6"/>
+<CheckBox x:Name="hideBars" Content="Скрыть профили" Margin="0,6,16,6"/>
+<TextBlock Text="Вращение мышью  ·  Масштаб колесом" Foreground="#53685A" FontSize="12"/>
+</WrapPanel>
+<Border DockPanel.Dock="Bottom" Background="#F3F7F5" Padding="12,7" Margin="2,6,2,2" CornerRadius="5">
+<StackPanel><TextBlock x:Name="nodeTitle" FontSize="14" FontWeight="SemiBold" Foreground="#1F603E"/>
+<TextBlock x:Name="nodeInfo" Margin="0,3,0,0" FontSize="12" LineHeight="17"/></StackPanel>
+</Border>
+<Border x:Name="nodePad" ClipToBounds="True" Background="#F5F8F7">
+<Viewport3D x:Name="nodeView" ClipToBounds="True" IsHitTestVisible="False"/>
+</Border>
+</DockPanel></TabItem>
+<TabItem Header="Альбом Termoclip" x:Name="docTab"><DockPanel>
+<DockPanel DockPanel.Dock="Top" Margin="8">
+<Button x:Name="sheetFit" DockPanel.Dock="Right" Content="Вписать" Margin="8,0,0,0"/>
+<ComboBox x:Name="sheetMenu" MinHeight="30"/>
+</DockPanel>
+<StackPanel DockPanel.Dock="Bottom" Margin="10,6">
+<TextBlock x:Name="sheetTitle" Foreground="#245837" FontWeight="SemiBold"/>
+<TextBlock x:Name="sheetInfo" Style="{StaticResource Hint}"/></StackPanel>
+<Border Background="White" x:Name="sheetPad" ClipToBounds="True">
+<Grid>
+<StackPanel x:Name="webCard" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="530" Margin="26">
+<TextBlock Text="TERMOCLIP" FontSize="13" Foreground="#53685A" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+<TextBlock x:Name="webTitle" FontSize="22" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold"/>
+<TextBlock x:Name="webInfo" TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,22"/>
+<Button x:Name="webOpen" Padding="18,7" HorizontalAlignment="Center" Content="Открыть PDF производителя"/>
+</StackPanel>
+<Image x:Name="sheet" Stretch="Uniform" RenderTransformOrigin="0.5,0.5" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
+</Grid>
+</Border>
+</DockPanel></TabItem>
+
+</TabControl>
+</DockPanel></Border>
+</Grid></DockPanel></Window>

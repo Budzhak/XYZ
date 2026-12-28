@@ -1,0 +1,98 @@
+{
+  "09386004": {
+    "status": "exact",
+    "name": "TSS A 480 B41/42",
+    "url": "https://www.termoclip.ru/mounting-systems/opory/opora-povorotnaya-480/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/opory/opora-povorotnaya-480/opora-povorotnaya-tss-a-480-b41-42-09386004-tss-a-480-b41-42/",
+    "candidate": null
+  },
+  "09369002": {
+    "status": "exact",
+    "name": "TSC 41x41x2.0-3000 Zn275",
+    "url": "https://www.termoclip.ru/mounting-systems/montazhnyj-profil/montazhnyj-profil-41h41h26/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/montazhnyj-profil/montazhnyj-profil-41h41h26/profil-montazhnyj-tsc-41h41x2-0-09369002-tsc-41x41x2-0-3000-zn275/",
+    "candidate": null
+  },
+  "09369102": {
+    "status": "exact",
+    "name": "TSC 41x82Dx2.0-3000 Zn275",
+    "url": "https://www.termoclip.ru/mounting-systems/montazhnyj-profil/profil-montazhnyi-41h41d-sdvoennyi/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/montazhnyj-profil/profil-montazhnyi-41h41d-sdvoennyi/profil-montazhnyj-tsc-41h82-sdvoennyj-09369102-tsc-41x82dx2-0-3000-zn275/",
+    "candidate": null
+  },
+  "09380004": {
+    "status": "exact",
+    "name": "TCC SC 41x82 4F3",
+    "url": "https://www.termoclip.ru/mounting-systems/skoby-montazhnye1/skoba-soedinitelnaya-tcc-sc-41h82-4f3/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/skoby-montazhnye1/skoba-soedinitelnaya-tcc-sc-41h82-4f3/skoba-soedinitelnaya-tcc-sc-41h82-4f3-09380004-tcc-sc-41x82-4f3/",
+    "candidate": null
+  },
+  "09374001": {
+    "status": "exact",
+    "name": "TAB 45 38-41 L310 4F6",
+    "url": "https://www.termoclip.ru/mounting-systems/usilivayushie-opory/usilivayushaya-opora-38-41-295-4f/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/usilivayushie-opory/usilivayushaya-opora-38-41-295-4f/opora-usilivayuschaya-tab-45-38-41-l310-4f6-09374001-tab-45-38-41-l310-4f6/",
+    "candidate": null
+  },
+  "09253003": {
+    "status": "exact",
+    "name": "TAU 90 38-41 4F4",
+    "url": "https://www.termoclip.ru/mounting-systems/ugly-universalnye/ugol-universalnyi-90-38-41/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/ugly-universalnye/ugol-universalnyi-90-38-41/ugol-universalnyj-tau-90deg-38-41-4f4-09253003-tau-90-38-41-4f4/",
+    "candidate": null
+  },
+  "09381003": {
+    "status": "review",
+    "name": "Шайба увеличенная M10 D28 2F",
+    "url": "https://www.termoclip.ru/mounting-systems/podkladnye-shaiby-dlya-profilya/podkladnye-shaiby-28/",
+    "product_url": null,
+    "candidate": {
+      "sku": "09381104",
+      "name": "TLW M10 D28 2F Hdg",
+      "product_url": "https://www.termoclip.ru/mounting-systems/podkladnye-shaiby-dlya-profilya/podkladnye-shaiby-28/shajba-uvelichennaya-tlw-d28-2f-09381104-tlw-m10-d28-2f-hdg/"
+    },
+    "note": "Артикул 09381003 из альбома отсутствует в таблице производителя на сайте. Позиция с близкими размерами 09381104 имеет покрытие Hdg. Взаимозаменяемость не подтверждена."
+  },
+  "09376002": {
+    "status": "exact",
+    "name": "TWN 41 8F M10",
+    "url": "https://www.termoclip.ru/mounting-systems/gaiki-bystrogo-montazha/potai-naya-gai-ka-bystrogo-montazha-41-8f/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/gaiki-bystrogo-montazha/potai-naya-gai-ka-bystrogo-montazha-41-8f/gajka-bystrogo-montazha-potajnaya-twn-41-6f-8f-09376002-twn-41-8f-m10/",
+    "candidate": null
+  },
+  "09384003": {
+    "status": "exact",
+    "name": "HB M10x30",
+    "url": "https://www.termoclip.ru/mounting-systems/bolty-i-gaiki/bolt-s-shestigrannoi-golovkoi/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/bolty-i-gaiki/bolt-s-shestigrannoi-golovkoi/bolt-s-shestigrannoj-golovkoj-hb-09384003-hb-m10x30/",
+    "candidate": null
+  },
+  "09379005": {
+    "status": "exact",
+    "name": "TEC SC 41x41",
+    "url": "https://www.termoclip.ru/mounting-systems/zaglushki-dlya-profilya-i-konsolej/zaglushka-plastmassovaya-dlya-profilya-i-konsolej-40h40-41h41/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/zaglushki-dlya-profilya-i-konsolej/zaglushka-plastmassovaya-dlya-profilya-i-konsolej-40h40-41h41/zaglushka-plastmassovaya-dlya-profilya-i-konsolej-41h41-09379005-tec-sc-41x41/",
+    "candidate": null
+  },
+  "09371101": {
+    "status": "exact",
+    "name": "TSC 41x124Dx2.5-6000 Zn275",
+    "url": "https://www.termoclip.ru/mounting-systems/montazhnyj-profil/profil-montazhnyi-sdvoennyi-41h41d/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/montazhnyj-profil/profil-montazhnyi-sdvoennyi-41h41d/profil-montazhnyj-tsc-41h124-sdvoennyj-09371101-tsc-41x124dx2-5-6000-zn275/",
+    "candidate": null
+  },
+  "09380005": {
+    "status": "exact",
+    "name": "TCC SC 41x124 4F3",
+    "url": "https://www.termoclip.ru/mounting-systems/skoby-montazhnye1/skoba-soedinitelnaya-tcc-sc-41h124-4f3/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/skoby-montazhnye1/skoba-soedinitelnaya-tcc-sc-41h124-4f3/skoba-soedinitelnaya-tcc-sc-41h124-4f3-09380005-tcc-sc-41x124-4f3/",
+    "candidate": null
+  },
+  "09379004": {
+    "status": "exact",
+    "name": "TEC SC 41x21",
+    "url": "https://www.termoclip.ru/mounting-systems/zaglushki-dlya-profilya-i-konsolej/zaglushka-plastmassovaya-dlya-profilya-i-konsolej-40h21-41h21/",
+    "product_url": "https://www.termoclip.ru/mounting-systems/zaglushki-dlya-profilya-i-konsolej/zaglushka-plastmassovaya-dlya-profilya-i-konsolej-40h21-41h21/zaglushka-plastmassovaya-dlya-profilya-i-konsolej-41h21-09379004-tec-sc-41x21/",
+    "candidate": null
+  }
+}
