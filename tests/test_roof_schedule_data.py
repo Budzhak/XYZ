@@ -92,11 +92,7 @@ class ScheduleDataTests(unittest.TestCase):
         self.assertEqual(q['equipment'][0]['uid'],'q-45')
 
     def test_unknown_stock_and_length(self):
-        p,_=create(None,6500)
-        long=next(r for r in p['rows'] if r['name'].startswith('Балка'))
-        self.assertFalse(long['sku'])
-        self.assertTrue(long['note'])
-        self.assertIn('заготовок',' '.join(p['notes']))
+        with self.assertRaisesRegex(ValueError,'6000'):create(None,6500)
         p,_=create(None,3500)
         self.assertEqual(next(r for r in p['rows'] if r['name'].startswith('Балка'))['sku'],'09369003')
 

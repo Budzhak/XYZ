@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """Эскизы N, L и S из спецификаций Термоклип. Размеры в мм, z=0 на верху балки."""
 from __future__ import unicode_literals
+if globals().get('__package__'):
+    from . import profile_stock
+else:
+    import profile_stock
 
 _DEPTH = {'09369002': 41., '09369003': 41., '09370002': 62., '09370003': 62.}
 _BASE = {'09386002': (17.5, 0., 335.), '09386004': (75.4, 73.2, 480.)}
@@ -56,6 +60,8 @@ def _build(card, h, has62, data):
         raise ValueError('Проверьте количество опор и балок в карте.')
     length = float(long['length_mm'])
     width = float(cross['length_mm'])
+    profile_stock.check('long',length)
+    profile_stock.check('cross',width)
     data.update(length=length, width=width)
     dl, dc = _DEPTH[long['sku']], _DEPTH[cross['sku']]
     if 62. in (dl, dc) and not has62:
@@ -91,6 +97,7 @@ def _build(card, h, has62, data):
         # Высота отсчитана до опорной поверхности. При уменьшении H
         # укорачивается стойка, смещение верха относительно балок постоянно.
         cut = float(upright['length_mm']) - (card['height_max'] - h)
+        profile_stock.check('post',cut)
         low = -h + seat
         high = low + cut
         if cut <= 0 or low >= -dl-dc or high <= -dl-dc:
@@ -154,7 +161,7 @@ def _build(card, h, has62, data):
             add('base', key, x, yp, -h+offset, 90 if kind == 'N' else rot)
             if kind == 'N':
                 continue
-            add('post', upright['sku'], x, yp, (low+high)*.5, rot, (1., 1., cut/924.6))
+            add('post', upright['sku'], x, yp, (low+high)*.5, rot, (1., 1., cut/profile_stock.POST_MESH))
             fix('09379005', x, yp, high, rot)
             if top_cross:
                 # Полки скобы касаются стойки на 20,5, вершина скобы на 65,5.

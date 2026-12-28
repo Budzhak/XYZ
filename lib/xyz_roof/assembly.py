@@ -4,17 +4,17 @@ from __future__ import unicode_literals
 import math
 import os
 if globals().get('__package__'):
-    from . import picker, hardware, series, constraints
+    from . import picker, hardware, series, constraints, profile_stock as stockrules
 else:
-    import picker, hardware, series, constraints
+    import picker, hardware, series, constraints, profile_stock as stockrules
 
 # Размеры в плане, глубина гнезда от подошвы по сеткам, смещение начала сетки,
 # рекомендуемые пределы кН для мягкой кровли и твёрдого основания, альбом с.9.
 BASES={'09386008':(335.,180.,17.5,0.,1.,2.),
        '09386002':(335.,335.,17.5,0.,2.,4.),
-       '09386004':(480.,480.,75.4,73.2,4.,7.)}
+       '09386004':(480.,480.,stockrules.DB_SEAT,73.2,4.,7.)}
 SIZES=('09386008','09386002','09386004')
-SECTIONS={'lower':41,'upper':41,'09370002':62,'09369102':82,'09371101':124}
+SECTIONS=stockrules.SECTIONS
 FIX_NAMES={'09380002':'Скоба 41×41','saddle41':'Скоба 41×41','saddle':'Скоба 41×124',
            'saddle62':'Скоба 41×62','upper.angle':'Верхний уголок','lower.angle':'Нижний уголок',
            'lower.angle8':'Нижний уголок 4F8','upper.angle8':'Уголок 4F8','angle41':'Уголок 4F2','09374001':'Подкос L310',
@@ -109,15 +109,16 @@ def make(l,b,h,n,card,has62,with_omissions=False):
         items.append(dict(role=role,key=key,x=x,y=y,z=z,rot=rot,scale=scale))
     def stand(x,y,rot,top):
         add('base','09386004',x,y,-h+73.2,rot)
-        low=-h+75.4
-        add('post','09369002',x,y,(low+top)*.5,rot,(1.,1.,(top-low)/924.6))
+        low=-h+stockrules.DB_SEAT
+        add('post','09369002',x,y,(low+top)*.5,rot,(1.,1.,(top-low)/stockrules.POST_MESH))
     if card is None:
         if l<=110 or b<=0 or h<=88.5 or n not in (2,3,4):
             raise ValueError('Проверьте габариты рамы и число траверс.')
+        long_cut,cross_cut,_=stockrules.db_cuts(l,b,h)
         if (l-110.)/(n-1)<41:raise ValueError('Траверсы пересекаются. Увеличьте L или уменьшите их число.')
         for side in (-1,1):
             rot=180 if side>0 else 0
-            add('long','lower',0.,side*b*.5,-68,0,((l+40.)/2290.,1.,1.))
+            add('long','lower',0.,side*b*.5,-68,0,(long_cut/2290.,1.,1.))
             for end in (-1,1):
                 x=l*.5*end
                 y=b*.5*side
@@ -126,11 +127,14 @@ def make(l,b,h,n,card,has62,with_omissions=False):
                 items[-1]['y']=y+side*40.7
         for i in range(n):
             x=(l-110.)*(i/float(n-1)-.5)
-            add('cross','upper',x,0.,-27.,0,(1.,(b+50.)/1050.,1.))
+            add('cross','upper',x,0.,-27.,0,(1.,cross_cut/1050.,1.))
     else:
         lm,bm=h_min(n)
         if l<621. or b<bm or (l<lm and not with_omissions):
             raise ValueError('Опоры 480×480 пересеклись бы. Для %d опор нужны L ≥ %s и B ≥ %s мм. Поверните раму или выберите другую карту.'%(2*n,mm(lm),mm(bm)))
+        stockrules.check('long',l)
+        stockrules.check('cross',b+100.)
+        stockrules.check('post',h-100.)
         beam=hardware.profile(card)
         thick=SECTIONS[beam]
         blank=6000. if thick==124 else 3000.
@@ -162,12 +166,7 @@ def label(p):
 
 def stock(key,part=None,card=None):
     if part and key in SECTIONS and part['role'] in ('long','cross'):
-        sku=SKU.get(key,key)
-        if card and key==part['original']:
-            prefix='Продольная балка' if part['role']=='long' else 'Поперечная балка'
-            sku=next((v['sku'] for v in card['parts'] if v['name'].startswith(prefix)),sku)
-        elif part.get('span',0)>3000.01:
-            sku={'09369002':'09369003','09370002':'09370003'}.get(sku,sku)
+        sku=stockrules.article(part,card,key)
         return '41×%d мм · %s'%(SECTIONS[key],sku)
     if key in BASES:
         return '%d×%d мм · %s'%(BASES[key][0],BASES[key][1],key)
@@ -183,7 +182,7 @@ def alternatives(p,family,assets):
     if p['role'] in ('long','cross'):
         return [v for v in ('lower' if p['role']=='long' else 'upper','09370002',hardware.SMALL,hardware.LARGE) if v in assets]
     if p['role']=='post':
-        return ['09369002','09369003']
+        return [v for v in stockrules.STOCK[41] if stockrules.article(p,None,v)==v]
     if k in ('upper.angle','upper.angle8') and 'upper.angle8' in assets:
         return ['upper.angle','upper.angle8']
     return [k]
@@ -221,16 +220,11 @@ def edit(data,card,overrides,assets):
                 post=posts[p['number']-1]
                 extra=BASES[k][2]-BASES[new][2]
                 post['z']-=extra*.5
-                sz=post['scale'][2]+extra/924.6
+                sz=post['scale'][2]+extra/stockrules.POST_MESH
                 if sz<=0:raise ValueError('Недостаточно места для стойки.')
                 post['scale']=(1.,1.,sz)
-        elif p['role']=='post':
-            if abs(p['scale'][2])*924.6>(6000 if new.endswith('3') else 3000)+.001:
-                raise ValueError('Длина стойки больше выбранной заготовки.')
         elif p['role'] in ('long','cross'):
             span=length(p)
-            if span>(3000 if new==hardware.SMALL else 6000)+.01:
-                raise ValueError('Длина балки %s мм превышает длину выбранной заготовки.'%mm(span))
             idx=1 if new=='upper' else 0
             scale=[1.,1.,1.]
             scale[idx]=span/assets[new][0][idx]
@@ -260,6 +254,11 @@ def edit(data,card,overrides,assets):
         if any(-p['z']+.5*depth(p)>=data['height']-max([BASES[q['key']][2] for q in items if q['role']=='base'] or [0]) for p in bars):
             raise ValueError('Для такого сечения недостаточно высоты. Выберите более высокий вариант.')
         items[:]=[p for p in items if p['role']!='fix']
+    # Замена основания меняет длину стойки. Проверяем итоговый раскрой до вывода.
+    for p in items:
+        if p['role'] in stockrules.LABEL:
+            sku=stockrules.article(p,card)
+            if p['role']=='post':p['key']=sku
     data['changed_section']=modified
     gap=clearance(items) if sum(p['role']=='base' for p in items)>1 else None
     if gap is not None and gap<-.001:raise ValueError('Подошвы пересекаются на %s мм. Измените размеры или выберите другую опору.'%mm(-gap))

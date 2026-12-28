@@ -5,6 +5,7 @@ import math
 from Autodesk.Revit import DB
 from Autodesk.Revit.DB.Structure import StructuralType
 from System import Int32
+from . import profile_stock
 
 
 _FAMILY = u'db_Termoclip_Рама кровельная'
@@ -117,8 +118,9 @@ def _profiles(geometry, transform):
 
 def _check_profiles(profiles, l, b, h, n):
     # Размеры и центры реальных тел исправленного семейства 41×41.
-    expected = [(l + 40., 41., 41., l / 2., y, h - 68.) for y in (0., -b)]
-    expected.extend((41., b + 50., 41., 55. + k * (l - 110.) / (n - 1), -b / 2., h - 27.)
+    long_cut,cross_cut,_=profile_stock.db_cuts(l,b,h)
+    expected = [(long_cut, 41., 41., l / 2., y, h - 68.) for y in (0., -b)]
+    expected.extend((41., cross_cut, 41., 55. + k * (l - 110.) / (n - 1), -b / 2., h - 27.)
                     for k in range(n))
     remaining = list(profiles)
     for index, want in enumerate(expected):
@@ -145,8 +147,19 @@ def _verify(inst, dims, n, level, target, direction):
         raise ValueError(u'Верх рамы не совпал с заданной точкой установки.')
     if _param(inst, _COUNT, DB.StorageType.Integer).AsInteger() != n:
         raise ValueError(u'Не совпало количество верхних траверс.')
+    long_cut,_,post_cut=profile_stock.db_cuts(*dims)
+    posts=[]
+    for element_id in inst.GetSubComponentIds():
+        child=inst.Document.GetElement(element_id)
+        code=child.Symbol.LookupParameter(u'ADSK_Код изделия')
+        if code and code.AsString() in profile_stock.STOCK[41]:
+            if profile_stock.sku(41,post_cut,code.AsString())!=code.AsString():
+                raise ValueError(u'Для стойки длиннее 3000 мм требуется артикул 09369003 во вложенном семействе.')
+            posts.append(_param(child,u'Длина',DB.StorageType.Double).AsDouble()*_MM)
+    if len(posts)!=4 or not _close(posts,[post_cut]*4):
+        raise ValueError(u'Проверьте длины четырёх стоек рамы db.')
     lower = _param(inst, _LOWER, DB.StorageType.Double)
-    if not lower.IsReadOnly or abs(lower.AsDouble() * _MM - dims[0] - 40.) > _TOL:
+    if not lower.IsReadOnly or abs(lower.AsDouble() * _MM - long_cut) > _TOL:
         raise ValueError(u'Проверьте формулу длины нижнего профиля в исправленной раме db.')
     opt = DB.Options()
     opt.DetailLevel = DB.ViewDetailLevel.Fine
@@ -166,6 +179,7 @@ def place(doc, origin, angle, l, b, h, n, dx=0., dy=0., dz=0., dry_run=False):
         raise ValueError(u'Проверьте размеры и координаты рамы.')
     if l < 480. or b + 81.1 < 480. or h <= 88.5 or n not in (2, 3, 4):
         raise ValueError(u'Проверьте размеры рамы и выберите 2, 3 или 4 верхние траверсы.')
+    profile_stock.db_cuts(l,b,h)
     n = int(n)
     dims = (l, b, h)
     c, s = math.cos(angle), math.sin(angle)

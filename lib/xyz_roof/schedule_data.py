@@ -67,16 +67,8 @@ def _links(items):
 def _sku(p,card):
     k=p['key']
     sku=assembly.SKU.get(k,k)
-    if p['role'] in ('long','cross'):
-        if card and k==p['original']:
-            prefix='Продольная' if p['role']=='long' else 'Поперечная'
-            sku=next((v['sku'] for v in card['parts'] if v['name'].startswith(prefix)),sku)
-        elif p['span']>3000.01:
-            sku={'09369002':'09369003','09370002':'09370003'}.get(sku,sku)
-    if p['role']=='post' and sku=='09369002' and abs(p['scale'][2])*924.6>3000.01:
-        sku='09369003'
-    if sku in ('09369003','09370003','09371101') and p['role'] in ('post','long','cross'):
-        if (p['span'] if 'span' in p else abs(p['scale'][2])*924.6)>6000.01:return ''
+    if p['role'] in assembly.stockrules.LABEL:
+        return assembly.stockrules.article(p,card)
     return sku if sku.isdigit() and len(sku)==8 else ''
 
 
@@ -86,7 +78,7 @@ def _row_part(p,card):
     k=p['key']
     length=None
     if r in ('post','long','cross'):
-        length=round(p['span'] if r!='post' else abs(p['scale'][2])*924.6,3)
+        length=round(assembly.stockrules.cut(p),3)
         name={'long':'Балка продольная','cross':'Траверса','post':'Стойка'}[r]
         name+=' 41×%d'%(41 if r=='post' else assembly.SECTIONS[k])
     else:
@@ -167,6 +159,7 @@ def build(config,layout,selection,modified,red_beams=False):
     # Сравнение поштучно допустимо только при исходном составе.
     audit=_audit(card,card_counts,model_counts) if card and not modified else []
     notes=list(audit)
+    if assembly.stockrules.differs(card,l,b):notes.append(assembly.stockrules.SPAN_NOTE)
     if modified:notes.append('Изменённый состав. Паспортная нагрузка карты неприменима.' if card else 'Рама db изменена. Нужен новый расчёт.')
     if config.get('omitted'):notes.append('Исключено со связанными деталями · %d.'%len(config['omitted']))
     if config.get('changed_section'):notes.append('Сечения изменены. Штатный крепёж не учтён, нужен подбор.')
@@ -184,7 +177,7 @@ def build(config,layout,selection,modified,red_beams=False):
     if any(v.startswith(('Пропущен','Не прочитан')) for v in selection.get('warnings',())):
         notes.append('Часть выделенных элементов пропущена.')
     if any(not r['sku'] for r in rows):notes.append('Не все артикулы определены. Проверить длины заготовок.')
-    notes.append('Указан раскрой по эскизу. Для закупки сверить с производителем.')
+    notes.append('Раскрой по эскизу. Длина заготовки до 6000 мм не определяет допустимый пролёт. Сверить с производителем.')
     return dict(schema=1,red_beams=bool(red_beams),key=key,title='Кровельная рама · '+code, card=code,series=card['series'] if card else 'db',
                 dimensions_mm=[l,b,h],shift_mm=[dx,dy,dz],turn_deg=turn,equipment=eq,modified=bool(modified),
                 preliminary=True,notes=notes,rows=rows,drawing=drawing,quantity_warning=audit[0] if audit else '')

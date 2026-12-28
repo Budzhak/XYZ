@@ -14,7 +14,7 @@ from System.Windows.Threading import DispatcherTimer
 from System.Windows.Interop import WindowInteropHelper
 from . import frame_choices as choices
 from .scene import Scene
-from . import hardware, assembly, constraints, schedule_data
+from . import hardware, assembly, constraints, schedule_data, profile_stock
 from System.Windows.Media import SolidColorBrush, Color
 
 def color(r,g,b):
@@ -202,7 +202,7 @@ class Editor(object):
         return [readnum(t) for t in (self.len,self.wid,self.hei,self.dx,self.dy,self.dz)]
 
     def _req(self):
-        l,b=[math.ceil(v-.001) for v in self.sizes[:2]]
+        l,b=self.sizes[:2]
         return (b,l) if self.turn90 else (l,b)
 
     def _save(self):
@@ -230,13 +230,15 @@ class Editor(object):
         self.turn.Content='Вернуть ориентацию' if self.turn90 else 'Повернуть раму на 90°'
 
     def _set_size(self,l,b,h):
-        self.len.Text,self.wid.Text,self.hei.Text=map(mm,(l,b,h))
+        # Удерживаем точность высоты по кровле и ручных размеров после отмены.
+        self.len.Text,self.wid.Text,self.hei.Text=[('%.9f'%v).rstrip('0').rstrip('.').replace('.',',') for v in (l,b,h)]
 
     def _rank(self,cs,h):
         try:mass,_=assembly.mass_value(self.known,self.load.Text.strip())
         except ValueError:mass=self.known or 0.
         surface=self.surface.SelectedIndex
         l,b=self._req()
+        if self.modeKey=='H':l,b=profile_stock.automatic(l,b)
         return assembly.order(cs,l,b,h,mass,surface,self.has62)
 
     def _fill(self,series,c=None,by_user=False):
@@ -248,6 +250,7 @@ class Editor(object):
         self.byHand.Visibility=self.applyFrame.Visibility=vis(self.hand)
         self.dimensionLabel.Text='Размеры рамы, мм' if series in ('db','H') else 'Длины балок и высота, мм'
         self.len.IsEnabled=self.wid.IsEnabled=series in ('db','H')
+        self.len.ToolTip=self.wid.ToolTip=('Автоматически вверх до 5 мм. Ручные значения сохраняются.' if self.len.IsEnabled else 'Размер задан картой.')
         self.hei.IsEnabled=series!='N'
         self.reason.Text=''
         self.card.Items.Clear()
@@ -255,7 +258,8 @@ class Editor(object):
         l,b=self._req()
         if self.hand:
             self._activate(None)
-            self._set_size(max(480.,l),max(399.,b),self.gap if self.gap and self.gap>88.5 else 1000.)
+            l,b=profile_stock.automatic(l,b,(480.,399.))
+            self._set_size(l,b,self.gap if self.gap and self.gap>88.5 else 1000.)
             return
         cs=[p for p in self.catalog if p['series']==series]
         target=self.gap if self.gap and self.gap>0 else 700. if series=='H' else cs[0]['height']
@@ -272,8 +276,8 @@ class Editor(object):
         if self.modeKey=='H':
             lm,bm=assembly.h_min(c['supports']//2)
             if self.edits.get('_compact'):lm,bm=assembly.h_min(2)
-            l=min(c['length'],max(l,lm+20 if l<lm else lm))
-            b=min(c['width'],max(b,bm+20 if b<bm else bm))
+            l,b=profile_stock.h_size(l,b,(lm,bm))
+            l,b=min(c['length'],l),min(c['width'],b)
         else:
             l,b=c['length'],c['width']
         self._set_size(l,b,h)
@@ -287,11 +291,13 @@ class Editor(object):
             if turn:l,b=b,l
             for c in self.catalog:
                 if c.get('blocked'):continue
-                issues=assembly.rate(c,l,b,h,mass,surface,self.has62)
+                a,z=profile_stock.automatic(l,b) if c['series']=='H' else (l,b)
+                issues=assembly.rate(c,a,z,h,mass,surface,self.has62)
                 if issues:continue
                 if c['series']=='H':
                     lm,bm=assembly.h_min(c['supports']//2)
-                    grow=max(0.,lm-l)+max(0.,bm-b)
+                    al,ab=profile_stock.h_size(l,b,(lm,bm))
+                    grow=max(0.,al-l)+max(0.,ab-b)
                 else:
                     # В L, S и N длины профилей фиксированы. Сравниваем вылеты
                     # фактических рам, иначе рама 4 м обгоняет H под блок 939 мм.
@@ -361,7 +367,7 @@ class Editor(object):
             elif self.modeKey=='H':
                 h=self.active['height']
                 cs=self._rank(self.cards,h)
-                l,b=self._req()
+                l,b=profile_stock.automatic(*self._req())
                 # При развороте не ужимаем четыре подошвы до ширины блока.
                 c=self.active if self.edits.get('_compact') and assembly.h_min(2)[0]<=l<=self.active['length'] and 339<=b<=self.active['width'] else next((v for v in cs if v['length']>=l and v['width']>=b and
                         l>=assembly.h_min(v['supports']//2)[0] and b>=339),None)
@@ -518,6 +524,11 @@ class Editor(object):
         warnings=[]
         notes=[]
         checks=[]
+        if self.modeKey in ('db','H') and not profile_stock.stepped(l,b):
+            notes.append('L или B не кратны 5 мм. Ручной размер сохранён.')
+        if profile_stock.differs(c,l,b):
+            notes.append(profile_stock.SPAN_NOTE)
+        checks.append('Заготовка до 6000 мм. Допустимый пролёт проверяют отдельно.')
         if load and self.known and load<self.known:
             warnings.append('Расчётная нагрузка меньше известной массы %s кг.'%mm(self.known))
         if not self.full:
@@ -541,8 +552,8 @@ class Editor(object):
             if self.modeKey=='N' and h!=c['height']:
                 notes.append('Высота по геометрии %s мм, в карте %d мм.'%(mm(h),c['height']))
             if not self.edits and not load:notes.append('Для проверки нужна расчётная нагрузка.')
-            if not self.edits and load and not warnings:notes.append('Сравнение с картой. Проверьте опирание и реакции.')
-            self.auto=bool(load and not issue and not warnings and not self.edits)
+            if not self.edits and load and not warnings and not profile_stock.differs(c,l,b):notes.append('Сравнение с картой. Проверьте опирание и реакции.')
+            self.auto=bool(load and not issue and not warnings and not self.edits and not profile_stock.differs(c,l,b))
             self.reason.Text='Посадка до %d × %d мм  ·  %d кг по исходной карте'%(c['length'],c['width'],c['load_kg'])
             if self.edits:self.reason.Text='Индивидуальный эскиз. Нагрузка карты не применяется.'
             elif self.modeKey=='H' and req_l<assembly.h_min(n)[0]:
@@ -672,7 +683,7 @@ class Editor(object):
             if p['role']=='base':
                 a=assembly.BASES[p['key']]
                 self.partInfo.Text='На одну опору по таблице · %s кН на мягкой кровле, %s кН на твёрдом основании.'%(mm(a[4]),mm(a[5]))
-            elif p['role']=='post':self.partInfo.Text='Меняется длина заготовки. Длина отрезка стойки · %s мм.'%mm(p['scale'][2]*924.6)
+            elif p['role']=='post':self.partInfo.Text='Меняется длина заготовки. Длина отрезка стойки · %s мм.'%mm(profile_stock.cut(p))
             elif p['role'] in ('cross','long'):self.partInfo.Text='При смене сечения нужно заново подобрать крепёж. Одинаковые балки можно сменить вместе.'
             if mixed:
                 self.partInfo.Text='Выберите вариант для всех отмеченных деталей.'
@@ -774,7 +785,8 @@ class Editor(object):
             self.message('Посадка больше выбранной карты. Выберите более длинную или широкую раму.',True)
             return
         m=assembly.h_min(2)
-        dims=(max(l,m[0]),max(b,m[1]),c['height'])
+        l,b=profile_stock.automatic(l,b,m)
+        dims=(l,b,c['height'])
         changes=dict(self.edits)
         # Возвращаем ранее исключённые крайние стойки и обе продольные балки.
         if not self.layout:
@@ -791,8 +803,8 @@ class Editor(object):
         l,b,h=self._values()[:3]
         if self.modeKey=='H':
             lm,bm=assembly.h_min(self.active['supports']//2)
-            if l<lm:l=lm+20
-            if b<bm:b=bm+20
+            if l<lm:l=profile_stock.ceil5(lm+20)
+            if b<bm:b=profile_stock.ceil5(bm+20)
         return l,b,h
 
     @guarded
