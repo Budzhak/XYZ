@@ -44,10 +44,7 @@ def main():
         return
     data['gap'] = selection.roof_gap_mm(doc, data['origin'])
     data['read_only'] = bool(doc.IsReadOnly)
-    data['ready'] = not doc.IsReadOnly and any(
-        sym.FamilyName == placement._FAMILY and sym.LookupParameter(u'db_Ось продольного профиля') is not None
-        for sym in DB.FilteredElementCollector(doc).OfClass(DB.FamilySymbol)
-        .OfCategory(DB.BuiltInCategory.OST_MechanicalEquipment))
+    data['ready'], data['bundled'], data['family_hint'] = placement.availability(doc)
     editor = Editor(data, forms.theme_uri(), __revit__.MainWindowHandle)
     editor.window.ShowDialog()
     if not editor.result:

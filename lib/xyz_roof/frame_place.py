@@ -5,12 +5,14 @@ import math
 from Autodesk.Revit import DB
 from Autodesk.Revit.DB.Structure import StructuralType
 from System import Int32
-from . import profile_stock
+import os
+import shutil
+from . import profile_stock, native
 
 
 _FAMILY = u'db_Termoclip_Рама кровельная'
-_DIMS = (u'Рама_Длина', u'Рама_Ширина', u'Рама_Высота')
-_COUNT = u'Количество верхних траверс'
+_DIMS = native.DIMS
+_COUNT = native.COUNT
 _LOWER = u'db_Длина нижнего профиля'
 _MM = 304.8
 _TOL = 0.1  # мм
@@ -69,24 +71,35 @@ def _top_center(instance, dims):
     return instance.GetTransform().OfPoint(DB.XYZ(l / 2 / _MM, -b / 2 / _MM, h / _MM))
 
 
-def _symbols_at(doc, target):
-    families = [f for f in DB.FilteredElementCollector(doc).OfClass(DB.Family)
-                if f.Name == _FAMILY]
-    if len(families) != 1:
-        raise ValueError(u'Проверьте, что в проект загружено семейство «%s».' % _FAMILY)
-    fam = families[0]
-    symbols = [doc.GetElement(i) for i in fam.GetFamilySymbolIds()]
-    if not symbols:
-        raise ValueError(u'В семействе рамы нет типоразмеров.')
-    _param(symbols[0], u'db_Ось продольного профиля', DB.StorageType.Double)
+def _existing(doc, name):
+    return [s for s in DB.FilteredElementCollector(doc).OfClass(DB.FamilySymbol)
+            .OfCategory(DB.BuiltInCategory.OST_MechanicalEquipment) if s.FamilyName == name]
 
+
+def _legacy(doc):
+    return [s for s in _existing(doc, _FAMILY)
+            if s.LookupParameter(u'db_Ось продольного профиля') is not None]
+
+
+def availability(doc):
+    # Открытие окна и предпросмотр не изменяют проект.
+    if doc.IsReadOnly:
+        return False, False, u'Проект открыт только для чтения.'
+    if _legacy(doc):
+        return True, False, u'Используется рама db из проекта. Проверьте опирание и нагрузку.'
+    if int(doc.Application.VersionNumber) < 2025 or not os.path.isfile(native.FILE):
+        return False, False, u'Встроенной раме нужны Revit 2025 или новее и полная поставка XYZ.'
+    return True, True, u'Рама db загрузится автоматически при установке. Проверьте опирание и нагрузку.'
+
+
+def _check_position(doc, target):
     # Проверяем весь документ, включая рамы вне активного вида.
     pad = DB.XYZ(1., 1., 1.).Multiply(100. / _MM)
     box = DB.Outline(target.Subtract(pad), target.Add(pad))
     nearby = DB.FilteredElementCollector(doc).OfClass(DB.FamilyInstance).WherePasses(
         DB.BoundingBoxIntersectsFilter(box))
     for inst in nearby:
-        if inst.Symbol.Family.Id != fam.Id:
+        if inst.Symbol.FamilyName != _FAMILY and not inst.Symbol.FamilyName.startswith(native.PREFIX):
             continue
         existing = _dimensions(inst.Symbol)
         if _top_center(inst, existing).DistanceTo(target) * _MM <= 1.:
@@ -96,15 +109,14 @@ def _symbols_at(doc, target):
                 -existing[1] / _MM - .001 <= point.Y <= .001 and
                 abs(point.Z * _MM - existing[2]) < 100.):
             raise ValueError(u'Центр попадает на существующую раму db, ID %s. Проверьте положение.' % inst.Id.Value)
-    return symbols
 
 
-def _profiles(geometry, transform):
+def _profiles(geometry, transform, bodies=False):
     # Габарит семейства включает служебные плоскости. Замеряем сами тела
     # в системе координат рамы, в том числе при произвольном повороте.
     for g in geometry:
         if isinstance(g, DB.GeometryInstance):
-            for profile in _profiles(g.GetSymbolGeometry(), transform.Multiply(g.Transform)):
+            for profile in _profiles(g.GetSymbolGeometry(), transform.Multiply(g.Transform), bodies):
                 yield profile
         elif isinstance(g, DB.Solid) and g.Faces.Size and g.Volume > 1e-7:
             points = [transform.OfPoint(p) for edge in g.Edges for p in edge.Tessellate()]
@@ -112,7 +124,7 @@ def _profiles(geometry, transform):
                 continue
             coords = ([p.X for p in points], [p.Y for p in points], [p.Z for p in points])
             sizes = tuple((max(q) - min(q)) * _MM for q in coords)
-            if max(sizes[:2]) > 100.:
+            if bodies or max(sizes[:2]) > 100.:
                 yield sizes + tuple((min(q) + max(q)) * _MM / 2 for q in coords)
 
 
@@ -145,6 +157,15 @@ def _verify(inst, dims, n, level, target, direction):
     if (bb is None or abs(bb.Max.Z - target.Z) * _MM > _TOL or
             _top_center(inst, dims).DistanceTo(target) * _MM > _TOL):
         raise ValueError(u'Верх рамы не совпал с заданной точкой установки.')
+    if inst.Symbol.FamilyName.startswith(native.PREFIX):
+        native.validate(inst.Symbol, n)
+        opt = DB.Options()
+        opt.DetailLevel = DB.ViewDetailLevel.Fine
+        bodies = list(_profiles(inst.get_Geometry(opt), tr.Inverse, True))
+        beams = [p for p in bodies if max(p[:2]) > 100. and _close((min(p[:2]), p[2]), (41., 41.))]
+        _check_profiles(beams, dims[0], dims[1], dims[2], n)
+        native.check_bodies(bodies, dims, n, _close)
+        return
     if _param(inst, _COUNT, DB.StorageType.Integer).AsInteger() != n:
         raise ValueError(u'Не совпало количество верхних траверс.')
     long_cut,_,post_cut=profile_stock.db_cuts(*dims)
@@ -184,18 +205,35 @@ def place(doc, origin, angle, l, b, h, n, dx=0., dy=0., dz=0., dry_run=False):
     dims = (l, b, h)
     c, s = math.cos(angle), math.sin(angle)
     target = origin.Add(DB.XYZ(c * dx - s * dy, s * dx + c * dy, dz).Multiply(1. / _MM))
-    symbols = _symbols_at(doc, target)
+    _check_position(doc, target)
+    symbols = _legacy(doc)
+    bundled = not symbols
+    if bundled:
+        symbols = _existing(doc, native.name(dims, n))
     levels = list(DB.FilteredElementCollector(doc).OfClass(DB.Level))
     if not levels:
         raise ValueError(u'В проекте нет уровней для установки рамы.')
     bottom = target.Z - h / _MM
     level = min(levels, key=lambda x: (abs(x.ProjectElevation - bottom), x.ProjectElevation))
     tx = DB.Transaction(doc, u'Установить раму db')
+    folder = None
     try:
+        if not symbols:
+            folder, path = native.prepare(doc.Application, dims, n)
         if tx.Start() != DB.TransactionStatus.Started:
             raise ValueError(u'Не удалось начать установку рамы.')
         tx.SetFailureHandlingOptions(tx.GetFailureHandlingOptions().SetClearAfterRollback(True))
-        sym = _symbol(doc, symbols, dims)
+        if folder:
+            doc.LoadFamily(path)
+            doc.Regenerate()
+            symbols = _existing(doc, native.name(dims, n))
+        if bundled:
+            if len(symbols) != 1 or not _close(_dimensions(symbols[0]), dims, 0.001):
+                raise ValueError(u'Не найден точный типоразмер встроенной рамы db.')
+            sym = symbols[0]
+            native.validate(sym, n)
+        else:
+            sym = _symbol(doc, symbols, dims)
         if not sym.IsActive:
             sym.Activate()
             doc.Regenerate()
@@ -204,12 +242,13 @@ def place(doc, origin, angle, l, b, h, n, dx=0., dy=0., dz=0., dry_run=False):
         if inst is None:
             raise ValueError(u'Revit не смог разместить раму на выбранном уровне.')
         doc.Regenerate()
-        _param(inst, _LOWER, DB.StorageType.Double)
-        count = _param(inst, _COUNT, DB.StorageType.Integer)
-        if count.AsInteger() != n:
-            if count.IsReadOnly or not count.Set(Int32(n)):
-                raise ValueError(u'У рамы не удалось изменить количество траверс.')
-            doc.Regenerate()
+        if not bundled:
+            _param(inst, _LOWER, DB.StorageType.Double)
+            count = _param(inst, _COUNT, DB.StorageType.Integer)
+            if count.AsInteger() != n:
+                if count.IsReadOnly or not count.Set(Int32(n)):
+                    raise ValueError(u'У рамы не удалось изменить количество траверс.')
+                doc.Regenerate()
         p = inst.Location.Point
         if abs(angle) > 1e-10:
             axis = DB.Line.CreateBound(p, p.Add(DB.XYZ.BasisZ))
@@ -231,3 +270,5 @@ def place(doc, origin, angle, l, b, h, n, dx=0., dy=0., dz=0., dry_run=False):
         if tx.GetStatus() == DB.TransactionStatus.Started:
             tx.RollBack()
         tx.Dispose()
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)

@@ -24,6 +24,19 @@ def test():
         assert manual.surface.Items[0].Content == 'Уточнить тип основания'
         assert 'до основания' in manual.roof.Text
         assert 'вручную' in manual.roof.ToolTip
+        manual.mode.SelectedIndex=1
+        manual.redraw()
+        assert manual.hand and not manual.applyFrame.IsEnabled
+        manual.data.update(ready=True,bundled=True,family_hint='Автозагрузка XYZ')
+        manual.redraw()
+        assert 'Автозагрузка XYZ' in manual.footer.Text
+        assert not manual.applyFrame.IsEnabled
+        manual.approve.IsChecked=True
+        manual.enable()
+        assert manual.applyFrame.IsEnabled, manual.footer.Text
+        manual.hei.Text='270'
+        manual.redraw()
+        assert not manual.applyFrame.IsEnabled and '275' in manual.loadInfo.Text, manual.loadInfo.Text
     finally:
         manual.window.Close()
     editor = Editor(dict(items=[eq],warnings=[],gap=700.,ready=False),theme)

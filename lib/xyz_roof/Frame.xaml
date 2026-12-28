@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Рама · 0.4.7" Width="1360" Height="926" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="#F4F6F4" Foreground="#1B2820">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Рама · 0.4.8" Width="1360" Height="926" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="#F4F6F4" Foreground="#1B2820">
 <Window.Resources><ResourceDictionary>
 <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
 <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
@@ -8,7 +8,7 @@
 </ResourceDictionary></Window.Resources>
 <DockPanel Background="#F4F6F4">
 <Border DockPanel.Dock="Top" Background="#1E2A22" Padding="18,12"><StackPanel>
-<TextBlock Text="Рама  ·  0.4.7" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
+<TextBlock Text="Рама  ·  0.4.8" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
 <TextBlock x:Name="caption" Foreground="#C3E7CE" Margin="0,4,0,0" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
 </StackPanel></Border>
 <DockPanel DockPanel.Dock="Bottom" Margin="14,0,14,12">

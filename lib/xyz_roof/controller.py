@@ -14,7 +14,7 @@ from System.Windows.Threading import DispatcherTimer
 from System.Windows.Interop import WindowInteropHelper
 from . import frame_choices as choices
 from .scene import Scene
-from . import hardware, assembly, constraints, schedule_data, profile_stock
+from . import hardware, assembly, constraints, schedule_data, profile_stock, frame_solids
 from System.Windows.Media import SolidColorBrush, Color
 
 def color(r,g,b):
@@ -575,10 +575,12 @@ class Editor(object):
         if self.edits:
             self.footer.Text='Сборка изменена. Паспортная нагрузка исходной рамы неприменима. Установка отключена.'
         if self.hand:
+            if self.data.get('bundled') and h < frame_solids.MIN_HEIGHT:
+                warnings.insert(0,'Для встроенной рамы db нужна высота не менее 275 мм.')
             self.placeable=bool(self.data.get('ready',True) and not self.edits and not warnings)
             self.approve.Visibility=vis(self.placeable)
             if not self.edits:
-                self.footer.Text='Проверьте опирание в проекте и допустимую нагрузку.' if self.data.get('ready',True) else 'В проекте нет обновлённого семейства db. Доступен просмотр.'
+                self.footer.Text=self.data.get('family_hint') or ('Проверьте опирание в проекте и допустимую нагрузку.' if self.data.get('ready',True) else 'Доступен просмотр.')
         if self.gap is not None and abs(h-dz-self.gap)>.5:
             checks.append('Низ относительно кровли под центром · %s мм.'%mm(self.gap+dz-h))
         bearing=[it for it in self.items if it['equipment'] or 'шумоглуш' in it['name'].lower()]

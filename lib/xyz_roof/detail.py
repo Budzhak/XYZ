@@ -61,7 +61,7 @@ class Detail(object):
         self.flat = {}
         self.nodeMenu.Items.Add('Текущая рама · угол у стойки')
         for title, center, span, yaw, pitch in _BIM:
-            self.nodeMenu.Items.Add('BIMLIB H · ' + title)
+            self.nodeMenu.Items.Add('Образец H · ' + title)
         for title, center, span, yaw, pitch in _EXAMPLES:
             self.nodeMenu.Items.Add('Пример 41×41 · ' + title)
         for label, code, span in _BASES:
@@ -335,7 +335,7 @@ class Detail(object):
             bar = part['group'] in ('post','rail','cross') and '.' not in key
             self._add(key, color=_COLORS[part['color']], bar=bar, source=self.bim)
         view = _BIM[i]
-        self.nodeTitle.Text = 'BIMLIB · 9124.glb · ' + view[0]
+        self.nodeTitle.Text = 'Образец H · ' + view[0]
         self.nodeTitle.ToolTip = self.meta['source']
         self.nodeInfo.Text = ('Фрагмент образца Termoclip. Положение балки и состав крепежа отличаются '
                               'от RVT. Для заказа сверяйте детали с картой производителя.')

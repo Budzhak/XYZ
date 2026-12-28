@@ -46,7 +46,7 @@ def _id(eid):
 
 def _is_frame(typ):
     family = getattr(typ, 'FamilyName', '') or ''
-    return family.strip().lower().startswith('db_termoclip_рама кровельная')
+    return family.strip().lower().startswith(('db_termoclip_рама кровельная', 'db_рама xyz_'))
 
 
 def _part_of_frame(element, typ):
