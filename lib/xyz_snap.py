@@ -21,7 +21,7 @@ import json
 import math
 import time
 
-from Autodesk.Revit.DB import (FilteredElementCollector, RevitLinkInstance, ElementId, Transaction,
+from Autodesk.Revit.DB import (FilteredElementCollector, RevitLinkInstance, ElementId, Transaction, Dimension,
                                ViewDuplicateOption, ImageExportOptions, ExportRange, ImageFileType,
                                ImageResolution, ZoomFitType, FitDirectionType, ImageType, ImageTypeOptions,
                                ImageTypeSource, ImageInstance, BuiltInParameter, ImagePlacementOptions, BoxPlacement, DrawLayer,
@@ -88,6 +88,25 @@ def link_views(doc, sheet, links=None, direct=None):
                 for li in FilteredElementCollector(doc, vid).OfClass(RevitLinkInstance)):
             out.append(v)
     return out
+
+
+def dimension_guard(doc, view, links):
+    """Причина печатать вид со связями. Проверять до снимка, включая попадание в кэш."""
+    try:
+        ids = set(_iv(li.Id) for li in visible_links(doc, view, links))
+        if not ids:
+            return None
+        # После HideElements цепочка может всё ещё числиться на виде, хотя
+        # часть её звеньев уже не печатается. Проверяем каждую привязку заранее.
+        for dim in FilteredElementCollector(doc, view.Id).OfClass(Dimension):
+            for ref in dim.References:
+                eid = _iv(ref.ElementId)
+                if eid in ids or ref.LinkedElementId != ElementId.InvalidElementId:
+                    return u'размер %s привязан к связи %s' % (_iv(dim.Id), eid)
+    except Exception as exc:
+        # Не заменять геометрию снимком, если Revit не дал проверить ссылки.
+        return u'не удалось проверить привязки размеров (%s)' % exc
+    return None
 
 
 def _link_files(doc, lis):

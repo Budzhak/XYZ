@@ -152,6 +152,30 @@ class PdfExport(unittest.TestCase):
             self.assertFalse(opts.AlwaysUseRaster)
             self.assertEqual(opts.ZoomPercentage, 100)
 
+    def test_hybrid_dimension_references(self):
+        src = ROOT / 'lib/xyz_snap.py'
+        fn = next(n for n in ast.parse(src.read_text(encoding='utf-8-sig')).body
+                  if isinstance(n, ast.FunctionDef) and n.name == 'dimension_guard')
+        ns = SimpleNamespace
+        references = [ns(ElementId=4, LinkedElementId=-1), ns(ElementId=5, LinkedElementId=-1)]
+        dims = [ns(Id=21, References=references)]
+        scope = dict(_iv=int, ElementId=ns(InvalidElementId=-1), Dimension=object,
+                     visible_links=lambda doc, view, links: links,
+                     FilteredElementCollector=lambda doc, vid: ns(OfClass=lambda cls: dims))
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), str(src), 'exec'), scope)
+        check = scope['dimension_guard']
+        args = object(), ns(Id=7), [ns(Id=30), ns(Id=31)]
+        self.assertIsNone(check(*args))
+        # A chain can retain its id yet lose only the final segment on paper.
+        references.append(ns(ElementId=31, LinkedElementId=42))
+        self.assertIn('21', check(*args))
+        self.assertIn('31', check(*args))
+        references[-1].LinkedElementId = -1
+        self.assertIn('31', check(*args))
+        dims[0].References = None
+        self.assertIn('не удалось проверить', check(*args))
+        self.assertIsNone(check(args[0], args[1], []))
+
     def test_modes_and_mixed_sheets(self):
         script = ROOT / 'XYZ.tab/Publish.panel/PdfVector.pushbutton/script.py'
         fn = next(n for n in ast.parse(script.read_text(encoding='utf-8-sig')).body
@@ -164,7 +188,7 @@ class PdfExport(unittest.TestCase):
         db = SimpleNamespace(FilteredElementCollector=lambda d: SimpleNamespace(OfClass=lambda c: []),
                              RevitLinkInstance=object)
         scope = dict(DB=db, doc=object(), iv=int, direct_views=lambda v: {},
-                     xyz_snap=SimpleNamespace(link_views=links))
+                     xyz_snap=SimpleNamespace(link_views=links, dimension_guard=lambda *a: None))
         exec(compile(ast.Module(body=[fn], type_ignores=[]), str(script), 'exec'), scope)
         plan = scope['export_plan']
         self.assertEqual(plan(sheets, 'raster', set()), ({7, 8}, [], {}, {70, 80}, [], []))
@@ -174,6 +198,22 @@ class PdfExport(unittest.TestCase):
         ras, vec, _, protected, _, pairs = plan(sheets, 'hybrid', {7})
         self.assertEqual((ras, vec, protected, scans), ({7}, sheets[1:], {70, 80}, [8]))
         self.assertEqual([(s.Id, v.Id) for s, v in pairs], [(8, 80)])
+
+        # A protected viewport must retain its template and live references.
+        # The second viewport on the same sheet can still use the raster cache.
+        sheets[1].SheetNumber = 'T-01'
+        sheets[1].GetAllPlacedViews = lambda: [80, 81]
+        snap = scope['xyz_snap']
+        snap.link_views = lambda *a: [SimpleNamespace(Id=i, Name='Plan') for i in (80, 81)]
+        snap.dimension_guard = lambda d, v, li: 'размер 21' if v.Id == 80 else None
+        reasons = {}
+        ras, vec, _, protected, _, pairs = plan(sheets, 'hybrid', {7}, reasons)
+        self.assertEqual((ras, vec, protected), ({7}, sheets[1:], {70, 80, 81}))
+        self.assertEqual([v.Id for _, v in pairs], [81])
+        self.assertEqual(list(reasons), [80])
+        self.assertIn('T-01', reasons[80])
+        self.assertIn('размер 21', reasons[80])
+        self.assertEqual([v.Id for _, v in plan(sheets, 'hybrid', {7})[-1]], [81])
 
     def test_checked_only(self):
         script = ROOT / 'XYZ.tab/Publish.panel/PdfVector.pushbutton/script.py'

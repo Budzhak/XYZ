@@ -369,7 +369,7 @@ def pick_export(sheets):
     raster_mode = option(dlg.body, 'mode', u'Растровый  ·  самый быстрый для первого выпуска',
                          u'Лист одной картинкой. Файл обычно меньше, поиск по тексту недоступен.', 'raster')
     hybrid_mode = option(dlg.body, 'mode', u'Гибридный  ·  баланс скорости и качества',
-                         u'Связи — фоном, сети и текст — вектором. Готовый фон ускоряет печать.', 'hybrid')
+                         u'Связи — фоном. Если к ним привязаны размеры, вид печатается с исходными связями.', 'hybrid')
     vector_mode = option(dlg.body, 'mode', u'Векторный  ·  максимум деталей, самая долгая печать',
                          u'Для мелких деталей и штриховок, которые важно видеть при увеличении.', 'vector')
     modes = (raster_mode, hybrid_mode, vector_mode)
@@ -440,7 +440,7 @@ def pick_export(sheets):
     return mode, dpi, bool(mode == 'hybrid' and refresh.IsChecked), subset
 
 
-def export_plan(sheets, mode, subset):
+def export_plan(sheets, mode, subset, protected_dimensions=None):
     ras = set(iv(s.Id) for s in sheets if mode == 'raster' or iv(s.Id) in subset)
     vector = [s for s in sheets if iv(s.Id) not in ras]
     pdf = direct_views(vector) if vector else {}
@@ -449,9 +449,17 @@ def export_plan(sheets, mode, subset):
     links, plan = [], []
     if mode == 'hybrid' and vector:
         links = list(DB.FilteredElementCollector(doc).OfClass(DB.RevitLinkInstance))
-        plan = [(s, v) for s in vector for v in xyz_snap.link_views(doc, s, links, direct)]
+        candidates = [(s, v) for s in vector for v in xyz_snap.link_views(doc, s, links, direct)]
         # Сохранить исходный полутон связей, защитить общие шаблоны от prepare_views.
-        direct.update(iv(v.Id) for _, v in plan)
+        for sheet, view in candidates:
+            vid = iv(view.Id)
+            direct.add(vid)
+            reason = xyz_snap.dimension_guard(doc, view, links)
+            if reason:
+                if protected_dimensions is not None:
+                    protected_dimensions[vid] = u'лист %s, вид «%s» — %s' % (sheet.SheetNumber, view.Name, reason)
+            else:
+                plan.append((sheet, view))
     return ras, vector, pdf, direct, links, plan
 
 
@@ -549,7 +557,8 @@ def main():
     if choice is None:
         return
     mode, dpi, fresh, subset = choice
-    ras, vector, pdf, direct, links, plan = export_plan(sheets, mode, subset)
+    protected_dimensions = {}
+    ras, vector, pdf, direct, links, plan = export_plan(sheets, mode, subset, protected_dimensions)
     heavy = set(iv(s.Id) for s, v in plan)
     flat = True
     slim = True
@@ -582,6 +591,8 @@ def main():
         except Exception:
             return False
     nsnap = [0, 0]      # сделано, из кэша
+    for vid, reason in sorted(protected_dimensions.items()):
+        log(u'%s. Печать с исходными связями без снимка (вид %s).' % (reason, vid))
     fallback = set()    # листы, где снимок не вышел → растр
     nviews = nshade = 0
     err = None
