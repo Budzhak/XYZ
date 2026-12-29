@@ -42,6 +42,10 @@ def main():
         forms.alert(u'В выделении нет оборудования или сетей с доступной геометрией.',
                     expanded=u'\n'.join(data['warnings']))
         return
+    if any(u'воздуховод' in item['kind'].lower() for item in data['items']):
+        from xyz_roof.span_window import preview
+        if not preview(doc, data, forms.theme_uri(), handle=__revit__.MainWindowHandle):
+            return
     data['gap'] = selection.roof_gap_mm(doc, data['origin'])
     data['read_only'] = bool(doc.IsReadOnly)
     data['ready'], data['bundled'], data['family_hint'] = placement.availability(doc)

@@ -202,12 +202,21 @@ class FrameControls(object):
 
     @_safe
     def _blur(self,*args):
-        if self.edit is not None:
-            self.end_interaction()
+        if self.edit is None:return
+        if self.w.layout and not self.w.busy and not self.w.timer.IsEnabled:
+            self._commit()
+            if self.edit is not None:
+                issue=self.w.guide.Text.split('Esc')[0].strip()
+                self.end_interaction()
+                self.w.guide.Text='Размер не изменён. '+issue
+        else:self.end_interaction()
 
     @_safe
     def _key(self,sender,event):
         if not self.active():
+            if event.Key==Key.Return and event.OriginalSource in self.fields and self.w.timer.IsEnabled:
+                event.Handled=True
+                self.w.redraw()
             return
         if event.Key == Key.Escape:
             event.Handled = True

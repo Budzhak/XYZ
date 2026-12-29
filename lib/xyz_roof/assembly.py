@@ -26,6 +26,10 @@ SKU=dict(hardware.CODES,**{'lower.angle8':'09253001','upper.angle8':'09253001','
 def mm(x):
     return ('%.2f'%x).rstrip('0').rstrip('.').replace('.',',')
 
+def extended_posts(card,h):
+    # Диапазон паспорта не расширяем. Изменённая серия H — только эскиз.
+    return bool(card and card['series']=='H' and h>card['height_max'])
+
 def catalog():
     path=os.path.dirname(os.path.abspath(__file__))
     hcards,index=picker._catalog(path)

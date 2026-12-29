@@ -127,7 +127,8 @@ def _audit(card, card_counts, model_counts):
 
 def build(config,layout,selection,modified,red_beams=False):
     l,b,h,n,dx,dy,dz,turn,card=layout
-    modified=bool(modified or config.get('omitted') or config.get('changed_section'))
+    extended=assembly.extended_posts(card,h)
+    modified=bool(modified or extended or config.get('omitted') or config.get('changed_section'))
     items=config['items']
     if not items:raise ValueError('Нет деталей для ведомости.')
     renumber(items)
@@ -171,7 +172,8 @@ def build(config,layout,selection,modified,red_beams=False):
     audit=_audit(card,card_counts,model_counts) if card and not modified else []
     notes=list(audit)
     if assembly.stockrules.differs(card,l,b):notes.append(assembly.stockrules.SPAN_NOTE)
-    if modified:notes.append('Изменённый состав. Паспортная нагрузка карты неприменима.' if card else 'Рама db изменена. Нужен новый расчёт.')
+    if extended:notes.append('Высота %s мм вместо %s мм. Паспортная нагрузка карты неприменима. Проверить стойки и связи.'%(assembly.mm(h),assembly.mm(card['height'])))
+    elif modified:notes.append('Изменённый состав. Паспортная нагрузка карты неприменима.' if card else 'Рама db изменена. Нужен новый расчёт.')
     if config.get('omitted'):notes.append('Исключено со связанными деталями · %d.'%len(config['omitted']))
     if config.get('changed_section'):notes.append('Сечения изменены. Штатный крепёж не учтён, нужен подбор.')
     if card:

@@ -1,0 +1,137 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Рама · Консоли к стене" Width="1270" Height="870" MinWidth="980" MinHeight="630" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="#F3F6F4" Foreground="#192A22">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
+            <Style TargetType="TextBlock">
+                <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Setter Property="Foreground" Value="#486255"/><Setter Property="FontSize" Value="12.5"/>
+            </Style>
+            <Style x:Key="Cap" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/>
+                <Setter Property="Margin" Value="0,10,0,6"/>
+            </Style>
+            <Style x:Key="Card" TargetType="Border">
+                <Setter Property="Background" Value="White"/><Setter Property="Padding" Value="13,9"/>
+                <Setter Property="CornerRadius" Value="8"/><Setter Property="BorderBrush" Value="#DDE5DE"/><Setter Property="BorderThickness" Value="1"/>
+            </Style>
+            <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                <Setter Property="MinWidth" Value="58"/><Setter Property="Margin" Value="0,3,7,5"/><Setter Property="Padding" Value="4,1"/>
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <DockPanel Background="#F3F6F4">
+        <Border Background="#1E2A22" DockPanel.Dock="Top" Padding="18,12">
+            <DockPanel>
+                <TextBlock Text="Эскиз для согласования" Foreground="#C3E7CE" DockPanel.Dock="Right"/>
+                <TextBlock DockPanel.Dock="Left" Text="Рама    /    Консоли к стене" Foreground="White" FontSize="19" FontWeight="SemiBold" Margin="0,0,22,0"/>
+                <TextBlock x:Name="scope" Foreground="#F6FAF8" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+            </DockPanel>
+        </Border>
+        <DockPanel DockPanel.Dock="Bottom" Margin="15,3,15,12">
+            <Button Content="Закрыть" DockPanel.Dock="Right" MinWidth="90" IsCancel="True"/>
+            <Button x:Name="save" DockPanel.Dock="Right" Content="Сохранить запрос производителю" Style="{StaticResource Xyz.Primary}" Margin="8,0,8,0"/>
+            <TextBox x:Name="mark" ToolTip="Обозначение рамы для ответа производителя." DockPanel.Dock="Right" Width="97" Text="КС-01"/>
+            <TextBlock Text="Марка" DockPanel.Dock="Right" Margin="10,0,10,0"/>
+            <TextBlock x:Name="footer" Style="{StaticResource Hint}" Text="Вертикальная статика. Для монтажа нужна проверка конструктора. Запрос сохраняется на диск."/>
+        </DockPanel>
+        <Grid Margin="12,10,12,7">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="356"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Bottom" x:Name="apply" Content="Пересчитать" IsDefault="True" Margin="0,9,0,0"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Cap}" Text="Что держат консоли" Margin="0,2,0,5"/>
+                            <TextBlock x:Name="info" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
+                            <DockPanel>
+                                <TextBox x:Name="load" Width="87" DockPanel.Dock="Right" ToolTip="Полная нагрузка от участка, включая изоляцию, стыки, общий настил и крепёж. Вес самих консолей учитывается отдельно."/>
+                                <TextBlock Text="Нагрузка без консолей, кг" ToolTip="Вес всего участка приведён к массе в килограммах. Не добавляйте консоли повторно."/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Cap}" Text="Положение у стены"/>
+                            <ComboBox x:Name="turn" ToolTip="Выберите стену относительно габарита выделения. При повороте сбрасываются размеры, плечо и пределы." Height="29" SelectedIndex="0">
+                                <ComboBoxItem Content="Вдоль длинной стороны"/>
+                                <ComboBoxItem Content="Поворот на 90°"/>
+                                <ComboBoxItem Content="Поворот на 180°"/>
+                                <ComboBoxItem Content="Поворот на 270°"/>
+                            </ComboBox>
+                            <TextBlock x:Name="size" ToolTip="Габариты выбранных элементов в локальных осях. Уточните, с какой стороны находится стена." Margin="0,3,0,6" Style="{StaticResource Hint}"/>
+                            <UniformGrid Columns="2">
+                                <StackPanel><TextBlock Text="Между осями, мм" ToolTip="По горизонтали вдоль стены, между осями левой и правой консолей."/><TextBox x:Name="spacing" ToolTip="Для примера взято 75% ширины. Укажите шаг между точками опирания."/></StackPanel>
+                                <StackPanel><TextBlock Text="Зазор до стены, мм" ToolTip="От стены до задней грани груза."/><TextBox x:Name="gap" ToolTip="Проверьте необходимый зазор по паспорту оборудования."/></StackPanel>
+                            </UniformGrid>
+                            <TextBlock Text="Сдвиг центра тяжести от середины, мм" Margin="0,4,0,4"/>
+                            <UniformGrid Columns="2">
+                                <StackPanel><TextBlock Style="{StaticResource Hint}" Text="Вправо +   /   влево −"/><TextBox x:Name="dx" ToolTip="Если тяжелее справа, введите положительное число. Этой консоли придётся держать больше."/></StackPanel>
+                                <StackPanel><TextBlock Style="{StaticResource Hint}" Text="От стены +   /   к ней −"/><TextBox x:Name="dy" ToolTip="Плюс увеличивает расстояние до стены. Чем больше плечо груза, тем сильнее вырыв."/></StackPanel>
+                            </UniformGrid>
+                            <TextBlock Style="{StaticResource Hint}" Text="Шаг и зазор предложены для эскиза. Центр тяжести оценён по габаритам. Уточните по чертежу."/>
+                            <TextBlock Style="{StaticResource Cap}" Text="Две одинаковые консоли"/>
+                            <ComboBox x:Name="product" ToolTip="Начальное изделие подобрано только по длине. Нужна проверка нагрузок и крепления." Height="29"/>
+                            <TextBlock x:Name="part" ToolTip="Артикул и масса взяты из каталога Termoclip. Для другой консоли введите свои размеры и массу." Style="{StaticResource Hint}" Margin="0,3,0,5"/>
+                            <UniformGrid x:Name="custom" Columns="2">
+                                <StackPanel><TextBlock Text="Длина, мм"/><TextBox x:Name="length" ToolTip="Длина горизонтальной полки от стены до свободного торца."/></StackPanel>
+                                <StackPanel><TextBlock Text="Масса одной, кг"/><TextBox x:Name="own" ToolTip="Собственная масса одной консоли с крепежом. Она тоже нагружает стену."/></StackPanel>
+                            </UniformGrid>
+                            <DockPanel>
+                                <TextBox x:Name="arm_cg" DockPanel.Dock="Right" Width="76" ToolTip="От стены до центра тяжести консоли с её крепежом. Для эскиза по умолчанию взята половина вылета."/>
+                                <TextBlock Text="Центр тяжести консоли от стены, мм"/>
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBox x:Name="z" DockPanel.Dock="Right" Width="76" ToolTip="Вертикально от верхнего ряда креплений до центра зоны прижатия пластины к стене. Возьмите по расчёту узла. Высота пластины для этого не подходит."/>
+                                <TextBlock Text="Плечо крепления, мм"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource Hint}" Text="Измерьте от верхнего ряда анкеров до центра прижатия пластины к стене."/>
+                            <TextBlock Text="Стена и крепёж" Style="{StaticResource Cap}"/>
+                            <TextBox x:Name="wall" MinHeight="35" TextWrapping="Wrap" ToolTip="Материал стены, толщина, класс прочности, анкеры, схема, глубина заделки и расстояния до краёв."/>
+                            <TextBlock Style="{StaticResource Hint}" Text="Материал, толщина стены, тип и расположение анкеров. Укажите глубину заделки и отступы."/>
+                            <TextBlock Style="{StaticResource Cap}" Text="Пределы на одну сторону"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="Используйте значения, подтверждённые для этого вылета при одновременном вырыве и сдвиге. Смена геометрии или стены сбрасывает пределы." Margin="0,0,0,3"/>
+                            <DockPanel><TextBox x:Name="arm" DockPanel.Dock="Right" Width="83" ToolTip="Допустимый полезный груз на одной консоли при этих опорных точках и вылете. Собственный вес уже учтён в пределе."/><TextBlock Text="Полезный груз на консоль, кгс"/></DockPanel>
+                            <DockPanel><TextBox x:Name="shear" DockPanel.Dock="Right" Width="83" ToolTip="Для всей группы анкеров одной консоли вместе со стеной, с учётом растягивающего усилия."/><TextBlock Text="Вниз по стене, кгс"/></DockPanel>
+                            <DockPanel><TextBox x:Name="pull" DockPanel.Dock="Right" Width="83" ToolTip="Допустимая сила на весь верхний ряд при одновременной поперечной нагрузке."/><TextBlock Text="Верхний ряд на вырыв, кгс"/></DockPanel>
+                            <DockPanel><TextBox x:Name="moment" DockPanel.Dock="Right" Width="83" ToolTip="Момент при совместной работе консоли, узлов и основания. 1 кН·м ≈ 102 кгс·м."/><TextBlock Text="Момент у стены, кгс·м"/></DockPanel>
+                            <CheckBox x:Name="confirmed" Margin="0,8,0,8"><TextBlock Text="Сверены массы, опирание, плечи и пределы для этой схемы" Width="249"/></CheckBox>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+            <Grid Grid.Column="1" Margin="10,0,0,0">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Border x:Name="banner" Padding="15,10" CornerRadius="7" Margin="0,0,0,7" Background="#FFF6E1">
+                    <StackPanel>
+                        <TextBlock x:Name="headline" ToolTip="Полезный груз на пару консолей. Вес самих консолей уже учтён при расчёте усилий на стену." FontSize="20" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="reason" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Style="{StaticResource Card}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <Viewbox Stretch="Uniform"><Canvas x:Name="drawing" Width="720" Height="300" Background="White"/></Viewbox>
+                            <Grid Margin="0,3,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Border Background="#EDF5EF" Padding="12,8" CornerRadius="6" Margin="0,0,4,0">
+                                    <StackPanel>
+                                        <TextBlock x:Name="titleL" ToolTip="Часть груза, приходящаяся на левую консоль. Величина зависит от положения центра тяжести." FontSize="16" FontWeight="SemiBold"/>
+                                        <StackPanel x:Name="detailL" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Background="#EDF5EF" Padding="12,8" CornerRadius="6" Margin="4,0,0,0">
+                                    <StackPanel>
+                                        <TextBlock x:Name="titleR" ToolTip="Часть груза, приходящаяся на правую консоль. Величина зависит от положения центра тяжести." FontSize="16" FontWeight="SemiBold"/>
+                                        <StackPanel x:Name="detailR" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <TextBlock Style="{StaticResource Cap}" Text="Как это представить"/>
+                            <TextBlock x:Name="explain" TextBlock.LineHeight="19"/>
+                            <TextBlock x:Name="notes" Foreground="#83400B" TextBlock.LineHeight="18" Margin="0,6,0,0"/>
+                            <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,0" Text="Принята общая жёсткая опора. Ветер, вибрации, местные эффекты и распределение по отдельным анкерам проверяют дополнительно."/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

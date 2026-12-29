@@ -35,7 +35,7 @@ _KINDS = {
 _EQUIPMENT = ('OST_MechanicalEquipment', 'OST_ElectricalEquipment')
 _CATEGORIES = dict((int(getattr(DB.BuiltInCategory, k)), k)
                    for k in _KINDS if hasattr(DB.BuiltInCategory, k))
-_MASS = re.compile(r'^(?:(?:adsk|db)[_ ])?(?:масса|вес|mass|weight|net\s+weight)(?: оборудования)?'
+_MASS = re.compile(r'^(?:(?:adsk|db)[_ ])?(?:масса|вес|mass|weight|(?:net|unit)\s+weight)(?: оборудования)?'
                    r'(?:[\s,_\[(]*(кг|kg)\s*[\])]?)?$', re.I)
 _KG = re.compile(r'^\s*(\d+(?:[.,]\d+)?)\s*(кг|kg)?\s*$', re.I)
 

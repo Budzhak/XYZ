@@ -1,0 +1,98 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Рама · Расчёт и запрос" Width="1160" Height="845" MinWidth="860" MinHeight="560" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="13" Background="#F3F6F4" Foreground="#192A22">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
+      <Style TargetType="TextBlock">
+        <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/>
+      </Style>
+      <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="Foreground" Value="#486255"/><Setter Property="FontSize" Value="13"/>
+      </Style>
+      <Style x:Key="Cap" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="16"/>
+        <Setter Property="Margin" Value="0,6,0,6"/>
+      </Style>
+      <Style x:Key="Stat" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="23"/>
+      </Style>
+      <Style x:Key="Card" TargetType="Border">
+        <Setter Property="Background" Value="White"/><Setter Property="Padding" Value="12,9"/>
+        <Setter Property="CornerRadius" Value="8"/><Setter Property="BorderBrush" Value="#DDE5DE"/><Setter Property="BorderThickness" Value="1"/>
+      </Style>
+    </ResourceDictionary>
+  </Window.Resources>
+  <DockPanel Background="#F3F6F4">
+    <Border DockPanel.Dock="Top" Background="#1E2A22" Padding="18,12"><DockPanel>
+      <TextBlock DockPanel.Dock="Right" Foreground="#C3E7CE" Text="Предварительная оценка" Margin="14,0,0,0"/>
+      <TextBlock DockPanel.Dock="Left" Foreground="White" Text="Рама    /    Напольная" FontWeight="SemiBold" FontSize="18" Margin="0,0,24,0"/>
+      <TextBlock x:Name="caption" Foreground="#E0F0E4" FontSize="14"/>
+    </DockPanel></Border>
+    <DockPanel DockPanel.Dock="Bottom" Margin="15,8,15,12">
+      <Button DockPanel.Dock="Right" Content="Закрыть" IsCancel="True" Margin="8,0,0,0"/>
+      <Button x:Name="export" DockPanel.Dock="Right" Content="Сохранить запрос производителю" Style="{StaticResource Xyz.Primary}"/>
+      <TextBlock DockPanel.Dock="Left" Text="Марка"/>
+      <TextBox x:Name="mark" ToolTip="Укажите обозначение этой рамы в проекте." DockPanel.Dock="Left" Text="Р-01" Width="90" Margin="8,0,14,0"/>
+      <TextBlock x:Name="message" Text="HTML со схемами, нагрузками, составом и полями для ответа. Отправляете сами." Style="{StaticResource Hint}" Margin="0,0,10,0"/>
+    </DockPanel>
+    <UniformGrid DockPanel.Dock="Top" Columns="4" Margin="12,10,4,0">
+      <Border Style="{StaticResource Card}" Margin="0,0,8,0"><StackPanel>
+        <TextBlock Text="Что стоит на раме" ToolTip="Вес выделения без рамы. Для трасс учитываются доступные данные об изоляции и стыках."/><TextBlock x:Name="load" Style="{StaticResource Stat}"/><TextBlock x:Name="loadHint" Style="{StaticResource Hint}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,8,0"><StackPanel>
+        <TextBlock x:Name="capTitle" Text="Предел всей рамы" ToolTip="Масса оборудования на раме. Предел по карте применим только к заводской схеме."/><TextBlock x:Name="capacity" Style="{StaticResource Stat}"/><TextBlock x:Name="capHint" Style="{StaticResource Hint}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,8,0"><StackPanel>
+        <TextBlock Text="Сколько весит рама" ToolTip="Вес самой конструкции добавляется к нагрузке на опоры."/><TextBlock x:Name="frame" Style="{StaticResource Stat}"/><TextBlock x:Name="frameHint" Style="{StaticResource Hint}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource Card}" Margin="0,0,8,0"><StackPanel>
+        <TextBlock Text="Всего на основание" ToolTip="Вес рамы плюс нагрузка от оборудования и трассы."/><TextBlock x:Name="total" Style="{StaticResource Stat}"/><TextBlock x:Name="totalHint" Style="{StaticResource Hint}"/>
+      </StackPanel></Border>
+    </UniformGrid>
+    <Border DockPanel.Dock="Top" x:Name="banner" Margin="12,8" Padding="14,8" CornerRadius="7">
+      <StackPanel><TextBlock x:Name="status" FontWeight="SemiBold" FontSize="16"/><TextBlock x:Name="hint" Margin="0,3,0,0"/></StackPanel>
+    </Border>
+    <Grid Margin="12,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="1.08*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+        <DockPanel>
+          <TextBlock Text="Где стоят опоры" Style="{StaticResource Cap}" DockPanel.Dock="Top"/>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Text="Что уже известно о раме" Style="{StaticResource Cap}"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,7,0"><TextBlock Text="Рама с крепежом, кг" ToolTip="Масса самой рамы в сборе без оборудования." Margin="0,0,0,4"/>
+                <TextBox x:Name="weight" ToolTip="Полная масса самой рамы с крепежом. Заменяет оценку профилей и опор."/></StackPanel>
+              <StackPanel Grid.Column="1"><TextBlock Text="Предел для этой рамы, кг" ToolTip="Полезная нагрузка, подтверждённая для этой раскладки." Margin="0,0,0,4"/>
+                <TextBox x:Name="confirmed" ToolTip="Только подтверждённая полезная нагрузка при этой раскладке. Вес рамы сюда не входит."/></StackPanel>
+            </Grid>
+            <TextBlock Text="Введите данные из ответа производителя для этой схемы. Если данных пока нет, оставьте поля пустыми." Style="{StaticResource Hint}" Margin="0,6"/>
+            <Button Content="Пересчитать" x:Name="refresh" IsDefault="True"/>
+          </StackPanel>
+          <Image x:Name="drawing" ToolTip="Номера опор соответствуют таблице справа. Скрытые только для просмотра детали входят в расчёт." Stretch="Uniform"/>
+        </DockPanel>
+      </Border>
+      <Border Grid.Column="1" Style="{StaticResource Card}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="0,0,6,0">
+            <TextBlock Text="Как сильно каждая опора давит вниз" Style="{StaticResource Cap}"/>
+            <TextBlock x:Name="ground" Style="{StaticResource Hint}" Margin="0,0,0,7"/>
+            <StackPanel x:Name="supports"/>
+            <TextBlock x:Name="footInfo" FontWeight="SemiBold" Margin="0,6,0,2" Foreground="#3A5546"
+             ToolTip="Массу выбранных изделий увеличиваем пропорционально, сохраняя их положение и собственный вес рамы. Смотрим, когда первая опора достигнет ориентира или оторвётся."/>
+            <TextBlock x:Name="profileInfo" Margin="0,6,0,2" Foreground="#3A5546"
+             ToolTip="По прогибу и напряжению в балках и траверсах. Принимаем опирание блока на две траверсы, центр тяжести по габариту, шарниры на концах. Стойки, крепления и основание проверяют отдельно."/>
+            <TextBlock Text="Как читать результат" Style="{StaticResource Cap}" Margin="0,12,0,5"/>
+            <TextBlock Style="{StaticResource Hint}" Text="Сила в 50 кгс примерно такая же, с какой груз массой 50 кг давит на пол. Если сдвинуть блок к краю, ближайшие опоры примут больше веса."/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,6" Text="Ориентир относится к одной подошве. Даже если у всех опор есть запас, раньше могут прогнуться балки или подвести крепёж."/>
+            <TextBlock x:Name="notes" Foreground="#794009" Margin="0,5,0,8"/>
+            <Expander Header="Как считали и что нужно проверить">
+              <TextBlock x:Name="modelInfo" Style="{StaticResource Hint}" Margin="4,7"/>
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

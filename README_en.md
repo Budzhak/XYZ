@@ -149,7 +149,7 @@ Button names link to guides in Russian. The last column contains demos and scree
 | <img src="docs/img/icons_bg/Наименования.png" width="32"> | [Naming](docs/Кнопки/Наименования.md) | fills name, section and sort-key parameters from rule templates, with a before/after preview | [▶](docs/img/gif/Наименования.gif) |
 | <img src="docs/img/icons_bg/Объёмы.png" width="32"> | [Space Volumes](docs/Кнопки/Объёмы.md) | masses from MEP spaces, view colouring by a parameter, legends with totals | [▶](docs/img/gif/Объёмы.gif) |
 | <img src="XYZ.tab/Model.panel/AirBal.pushbutton/icon.png" width="32"> | **Air Balance** | Compare supply and exhaust flows at air terminals with the design values for each space. Review imbalances and transfer air through doors. | |
-| <img src="XYZ.tab/Model.panel/RoofFrame.pushbutton/icon.png" width="32"> | [Frame](docs/roof-frames/README.md) | Select equipment to size a frame. If the project has no compatible db family, XYZ loads it automatically during placement. Termoclip layouts include assembly and exploded views and a parts list. | [▶](https://t.me/xyz_for_revit/54) |
+| <img src="XYZ.tab/Model.panel/RoofFrame.pushbutton/icon.png" width="32"> | [Frame](docs/roof-frames/README.md) | Select equipment to size a frame. If the project has no compatible db family, XYZ loads it automatically during placement. Review preliminary loads on suspended frames and wall brackets and prepare a supplier inquiry. | [▶](https://t.me/xyz_for_revit/54) |
 
 ### Explode
 
@@ -206,6 +206,7 @@ Button names link to guides in Russian. The last column contains demos and scree
 
 | Date | What |
 |---|---|
+| 29.12.2026 | [Frame 0.5.0](docs/roof-frames/README.md) · Fixed height editing in the preview and side panel. Added an isometric overview for suspended frames, fastening forces and supplier inquiries. |
 | 28.12.2026 | [Frame 0.4.8](docs/roof-frames/README.md) sizes a frame to the selection and loads the bundled db family when needed. [Demo](https://t.me/xyz_for_revit/54). |
 | 25.12.2026 | [Wall openings](https://t.me/xyz_for_revit/53) creates or updates opening requests in a selected area of a floor plan. |
 | 24.12.2026 | [Symbol Legend](https://t.me/xyz_for_revit/52) now supports manual row merging and section sample editing. |

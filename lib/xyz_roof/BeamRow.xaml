@@ -1,0 +1,26 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Padding="0,9" BorderThickness="0,0,0,1" BorderBrush="#DDE5DE">
+  <StackPanel>
+    <DockPanel>
+      <Button DockPanel.Dock="Right" x:Name="remove" Content="Убрать" Padding="6,1" Margin="4,0" ToolTip="Убрать дополнительную реакцию"/>
+      <TextBlock DockPanel.Dock="Right" x:Name="ident" Foreground="#496555" FontSize="12" Margin="6,0,2,0" ToolTip="Номер элемента в Revit. Строки с буквой Р добавлены вручную." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/>
+      <TextBlock x:Name="title" TextWrapping="Wrap" FontWeight="SemiBold"/>
+    </DockPanel>
+    <TextBlock x:Name="info" TextWrapping="Wrap" FontSize="12" Foreground="#496555" Margin="0,2,0,2" ToolTip="Сведения из модели. Проверьте вес в рабочем состоянии и не учитывайте одно и то же оборудование дважды." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/>
+    <TextBlock x:Name="ref" TextWrapping="Wrap" FontSize="12" Foreground="#905208" Margin="0,0,0,3"/>
+    <DockPanel>
+      <ComboBox DockPanel.Dock="Left" x:Name="mode" VerticalAlignment="Bottom" Width="115" Margin="0,0,6,0" MinHeight="30" ToolTip="Выберите, как передаётся вес на эту балку. В режиме «Уточнить» элемент пока не учтён." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/>
+      <TextBlock x:Name="hint" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#78501C"/>
+      <UniformGrid x:Name="values" Rows="1">
+        <StackPanel x:Name="kgBox"><TextBlock Text="кг"/><TextBox x:Name="mass" ToolTip="Полная масса элемента в работе, включая содержимое. Какую часть несёт эта балка, укажите в поле «Доля»." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+        <StackPanel x:Name="linearBox"><TextBlock Text="кг/м"/><TextBox x:Name="per_m" ToolTip="Сколько весит метр трассы со всеми слоями. Программа умножит это число на длину участка из модели." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+        <StackPanel x:Name="shareBox"><TextBlock Text="Доля, %"/><TextBox x:Name="share" ToolTip="Какую долю веса несёт именно эта балка. Введите 100 для всего веса или 50 для половины." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+        <StackPanel x:Name="forceBox"><TextBlock Text="кН вниз"/><TextBox x:Name="force" ToolTip="Сила, с которой подвес тянет балку вниз. 1 кН ≈ 102 кгс. Введите значение в кН, без дополнительного деления между балками." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+        <StackPanel><TextBlock Text="X₁"/><TextBox x:Name="x1" ToolTip="От левой опоры до первого подвеса, мм. Для одного подвеса оставьте X₂ и Xц пустыми." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+        <StackPanel x:Name="second"><TextBlock Text="X₂"/><TextBox x:Name="x2" ToolTip="От левой опоры до второго подвеса, мм. Введите число больше X₁ и меньше пролёта." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+        <StackPanel x:Name="center"><TextBlock Text="Xц"/><TextBox x:Name="cg" ToolTip="От левой опоры до центра тяжести назначенной части груза, мм. Чем ближе центр к подвесу, тем больше вес на нём." ToolTipService.ShowDuration="30000" ToolTipService.ShowOnDisabled="True"/></StackPanel>
+      </UniformGrid>
+    </DockPanel>
+    <TextBlock x:Name="answer" FontSize="12" Margin="0,3,0,0" Foreground="#206139"/>
+  </StackPanel>
+</Border>

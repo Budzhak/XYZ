@@ -34,7 +34,7 @@ try {
     $paths.Add($lib)
     $paths.Add($zip)
     $engine.SetSearchPaths($paths)
-    foreach ($test in 'check_lines.py','check_roof_editor.py') {
+    foreach ($test in 'check_lines.py','check_roof_editor.py','check_beam.py','check_span.py') {
         $engine.ExecuteFile((Join-Path $PSScriptRoot $test)) | Out-Null
     }
 } finally {

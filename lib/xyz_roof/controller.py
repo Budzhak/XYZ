@@ -96,6 +96,12 @@ class Editor(object):
         if any('расходятся' in note for note in data['warnings']):
             self.mass.Text=('Учтено %s кг у %d из %d. '%(mm(self.known),len(known),len(items)) if known else '')+'Сверьте разные значения массы во вкладке «Выделение».'
         self.items=items
+        self.beam_theme=theme
+        self.floorStudy=self.window.FindName('floorStudy')
+        self.floorStudy.Click+=self.study_floor
+        self.window.FindName('wallStudy').Click+=self.study_wall
+        self.window.FindName('spanStudy').Click+=self.study_span
+        self.window.FindName('beamStudy').Click+=self.study_beam
         self.describe(0.)
         self.mode.SelectedIndex=0
         self.count.SelectedIndex=0
@@ -109,6 +115,7 @@ class Editor(object):
         self.history=[]
         self.memory={}
         self.config={}
+        self.last_preview=None
         self.candidates=[]
         self.choiceKeys=[]
         self.piece.SelectionChanged+=self.part_selected
@@ -143,6 +150,55 @@ class Editor(object):
         self.approve.Checked+=self.enable
         self.approve.Unchecked+=self.enable
         self.defaults()
+    def study_floor(self,*args):
+        if self.busy or self.timer.IsEnabled or not self.layout:return
+        from System.Windows import MessageBox
+        try:
+            from .floor_window import FloorWindow
+            data=self.data
+            if any('воздуховод' in t['kind'].lower() or 'труб' in t['kind'].lower() for t in self.items):
+                from pyrevit import revit
+                from .cantilever import enrich
+                data=enrich(data,revit.doc)
+            FloorWindow(self,data).window.ShowDialog()
+        except Exception as exc:
+            MessageBox.Show(self.window, 'Не удалось открыть расчёт напольной рамы. '+unicode(exc), 'Рама')
+
+    def study_wall(self,*args):
+        from System.Windows import MessageBox
+        try:
+            from .cantilever_window import show
+            manual=assembly.mass_value(self.known,self.load.Text.strip())[1] or None
+            show(self.window,dict(self.data,manual_load_kg=manual,selection_size_mm=self.sizes),self.beam_theme)
+        except Exception as exc:
+            MessageBox.Show(self.window, 'Не удалось открыть консоли. '+unicode(exc), 'Рама')
+
+    def study_span(self,*args):
+        from System.Windows import MessageBox
+        try:
+            from pyrevit import revit
+            from .span_window import preview
+            preview(revit.doc, self.data, self.beam_theme, owner=self.window)
+        except Exception as exc:
+            MessageBox.Show(self.window, 'Не удалось построить подвесы. '+unicode(exc), 'Рама')
+
+    def study_beam(self,*args):
+        from System.Windows import MessageBox
+        try:
+            from pyrevit import revit
+            from .beam_network import discover
+            from .beam_window import BeamWindow
+            rows, note = discover(revit.doc, self.items)
+            if not rows:
+                MessageBox.Show(self.window, 'Нет доступных источников нагрузки. '+note, 'Рама')
+                return
+            if self.skipped:
+                note += ' Часть выделения пропущена.'
+            viewer = BeamWindow(rows, note, self.beam_theme, self.window)
+            viewer.window.ShowDialog()
+        except Exception as exc:
+            MessageBox.Show(self.window, 'Не удалось открыть эпюры. '+unicode(exc), 'Рама')
+
     def describe(self,dz):
         rows=[]
         for it in self.items:
@@ -252,6 +308,8 @@ class Editor(object):
         self.len.IsEnabled=self.wid.IsEnabled=series in ('db','H')
         self.len.ToolTip=self.wid.ToolTip=('Автоматически вверх до 5 мм. Ручные значения сохраняются.' if self.len.IsEnabled else 'Размер задан картой.')
         self.hei.IsEnabled=series!='N'
+        self.hei.ToolTip=('По карте 700 мм. При увеличении высоты пересчитаем стойки. Нагрузку нужно проверить заново.'
+                          if series=='H' else 'Высота задана профилями.' if series=='N' else 'Высота рамы в миллиметрах.')
         self.reason.Text=''
         self.card.Items.Clear()
         self.cards=[]
@@ -272,7 +330,8 @@ class Editor(object):
     def _put_card(self,c,h):
         self._activate(c)
         l,b=self._req()
-        h=min(c['height_max'],max(c['height_min'],h))
+        if not assembly.extended_posts(c,h):
+            h=min(c['height_max'],max(c['height_min'],h))
         if self.modeKey=='H':
             lm,bm=assembly.h_min(c['supports']//2)
             if self.edits.get('_compact'):lm,bm=assembly.h_min(2)
@@ -359,13 +418,17 @@ class Editor(object):
 
     @guarded
     def rotate(self,*args):
+        if self.modeKey=='H':
+            h=readnum(self.hei)
+            if h<self.active['height_min'] or not self.layout:
+                self.redraw()
+                if not self.layout:return
         self.busy=True
         try:
             self._direction(not self.turn90)
             if self.hand:
                 self.len.Text,self.wid.Text=self.wid.Text,self.len.Text
             elif self.modeKey=='H':
-                h=self.active['height']
                 cs=self._rank(self.cards,h)
                 l,b=profile_stock.automatic(*self._req())
                 # При развороте не ужимаем четыре подошвы до ширины блока.
@@ -397,6 +460,7 @@ class Editor(object):
             self.selected_parts.clear()
             self.scene.focus=None
         self.layout=None
+        self.floorStudy.IsEnabled=False
         self.window.FindName('expandBill').IsEnabled=False
         self.makeSchedule.IsEnabled=False
         self.approve.IsChecked=False
@@ -422,7 +486,9 @@ class Editor(object):
     def dimension_issue(self,l,b,h,edits):
         c=self.active
         if not c:return ''
-        if not c['height_min']<=h<=c['height_max']:
+        if self.modeKey=='H' and h<c['height_min']:
+            return 'Для серии H задайте высоту от %d мм. Для меньшей высоты выберите другую серию или раму db.'%c['height_min']
+        if not assembly.extended_posts(c,h) and not c['height_min']<=h<=c['height_max']:
             return 'Высота для этой карты · %d–%d мм.'%(c['height_min'],c['height_max']) if c['height_min']!=c['height_max'] else 'Высота по карте %d мм.'%c['height']
         if self.modeKey=='H':
             if l>c['length'] or b>c['width']:return 'Размеры превышают посадку карты. Выберите другую карту.'
@@ -449,6 +515,7 @@ class Editor(object):
         self.summary.Text=self.subtitle.Text=self.parts.Text=self.footer.Text=self.reason.Text=''
         self.partBox.IsEnabled=False
         self.fourFeet.IsEnabled=False
+        self.floorStudy.IsEnabled=False
         self.window.FindName('expandBill').IsEnabled=False
         self.makeSchedule.IsEnabled=False
         self.bill_panel.reset()
@@ -457,7 +524,9 @@ class Editor(object):
             self.calc()
             self.fixings.Visibility=vis(any(p['role']=='fix' for p in self.config['items']))
             self.visibility()
+            self.last_preview=None
             self.scene.redraw(self.layout)
+            self.last_preview=(self._id(),self.turn90,self.layout[:3])
             self.piece.Items.Clear()
             self.candidates=[p for p in self.config['items'] if p['id'] not in self.invisible]
             for p in self.candidates:self.piece.Items.Add(assembly.label(p))
@@ -466,9 +535,10 @@ class Editor(object):
             self.clearEdits.IsEnabled=bool(self.edits)
             self.pick(self.scene.focus,'restore')
             self.window.FindName('expandBill').IsEnabled=True
+            self.floorStudy.IsEnabled=True
             self.makeSchedule.IsEnabled=not self.data.get('read_only',False)
             self.scheduleHint.Text=('Проект открыт только для чтения.' if self.data.get('read_only') else
-                'Состав изменён. Ведомость предварительная.' if self.edits else
+                'Рама изменена. Ведомость предварительная.' if self.bill_panel.payload['modified'] else
                 'Предварительная ведомость этой рамы')
         except Exception as exc:
             self.layout=None
@@ -485,7 +555,19 @@ class Editor(object):
             self.message(unicode(exc),True)
             self.parts.Text=unicode(exc)
             self.footer.Text='Размещение недоступно.'
-            self.scene.redraw(None)
+            # В процессе ввода (например, «9», «95», «950») оставляем
+            # последнюю картинку, но без действующего расчёта или экспорта.
+            self.auto=False
+            self.floorStudy.IsEnabled=self.makeSchedule.IsEnabled=False
+            self.window.FindName('expandBill').IsEnabled=False
+            self.bill_panel.reset()
+            if isinstance(exc,ValueError) and self.last_preview and self.last_preview[:2]==(self._id(),self.turn90):
+                self.headline.Text='Предыдущий эскиз   ·   %s × %s × %s мм'%tuple(mm(v) for v in self.last_preview[2])
+                self.footer.Text='Завершите ввод. Расчёт, ведомость и размещение временно недоступны.'
+                self.scene.tools.clear()
+            else:
+                self.last_preview=None
+                self.scene.redraw(None)
         finally:self.busy=False
         if self.layout and self.billTab.IsSelected:self.bill_panel.show()
         self.detail.refresh()
@@ -497,7 +579,7 @@ class Editor(object):
         if c and c.get('blocked'):raise ValueError(c['warning'])
         if c and self.modeKey=='N':h=c['height']
         issue=self.dimension_issue(l,b,h,overrides)
-        if issue:raise ValueError(issue+' Смените карту или поверните раму.')
+        if issue:raise ValueError(issue)
         n=c['supports']//2 if c else self.count.SelectedIndex+2
         data=assembly.make(l,b,h,n,c,self.has62,bool(overrides.get('_excluded')))
         data.setdefault('height',h)
@@ -516,6 +598,8 @@ class Editor(object):
         schedule_data.renumber(pieces)
         n=c['supports']//2 if c else self.count.SelectedIndex+2
         self.layout=(l,b,h,n,dx,dy,dz,90 if self.turn90 else 0,c)
+        extended=assembly.extended_posts(c,h)
+        modified=bool(self.edits or extended)
         self.auto=False
         bases=[p['key'] for p in pieces if p['role']=='base']
         roof=self.surface.SelectedIndex
@@ -540,25 +624,26 @@ class Editor(object):
         elif any(p['key']=='saddle62' for p in pieces):
             notes.append('Скоба 61 мм при профиле 62 мм. Сверьте посадку.')
         if self.skipped:warnings.append('Часть выделения пропущена.')
-        if self.edits:notes.insert(0,'Состав изменён. Нужен новый расчёт.')
+        if extended:notes.insert(0,'Высота %s мм вместо %s мм. Проверьте стойки, связи и крепления.'%(mm(h),mm(c['height'])))
+        elif self.edits:notes.insert(0,'Состав изменён. Нужен новый расчёт.')
         elif self.hand:notes.insert(0,'Для рамы db нет паспортного предела нагрузки.')
         if c:
             req_l,req_b=self._req()
             issue=assembly.rate(c,req_l,req_b,c['height'] if self.modeKey=='N' else h,total,roof,self.has62)
             if 'Мала посадка' in issue or (self.modeKey=='H' and (req_l>l+.01 or req_b>b+.01)):
                 warnings.append('Габарит выделения больше посадки. Проверьте опирание.')
-            if not self.edits and total>c['load_kg']:
-                warnings.insert(0,'Нагрузка %s кг выше %s на %s кг.'%(mm(total),'предела исходной карты' if self.edits else 'предела карты',mm(total-c['load_kg'])))
+            if not modified and not profile_stock.differs(c,l,b) and total>c['load_kg']:
+                warnings.insert(0,'Нагрузка %s кг выше %s на %s кг.'%(mm(total),'предела карты',mm(total-c['load_kg'])))
             if self.modeKey=='N' and h!=c['height']:
                 notes.append('Высота по геометрии %s мм, в карте %d мм.'%(mm(h),c['height']))
-            if not self.edits and not load:notes.append('Для проверки нужна расчётная нагрузка.')
-            if not self.edits and load and not warnings and not profile_stock.differs(c,l,b):notes.append('Сравнение с картой. Проверьте опирание и реакции.')
-            self.auto=bool(load and not issue and not warnings and not self.edits and not profile_stock.differs(c,l,b))
+            if not modified and not load:notes.append('Для проверки нужна расчётная нагрузка.')
+            if not modified and load and not warnings and not profile_stock.differs(c,l,b):notes.append('Сравнение с картой. Проверьте опирание и реакции.')
+            self.auto=bool(load and not issue and not warnings and not modified and not profile_stock.differs(c,l,b))
             self.reason.Text='Посадка до %d × %d мм  ·  %d кг по исходной карте'%(c['length'],c['width'],c['load_kg'])
-            if self.edits:self.reason.Text='Индивидуальный эскиз. Нагрузка карты не применяется.'
+            if modified or profile_stock.differs(c,l,b):self.reason.Text='Индивидуальный эскиз. Нагрузка карты не применяется.'
             elif self.modeKey=='H' and req_l<assembly.h_min(n)[0]:
                 self.reason.Text+='\nДлина увеличена из-за шага опор.'
-            if c.get('blocks') and not self.edits:
+            if c.get('blocks') and not modified:
                 self.reason.Text+='\nПример для %d блоков до %d кг каждый.'%(c['blocks'],c['block_mass_kg'])
                 if any(it['equipment'] and (it.get('mass_kg') or 0)>c['block_mass_kg'] for it in self.items):
                     warnings.append('Масса блока выше примера в альбоме.')
@@ -572,7 +657,7 @@ class Editor(object):
                 warnings.insert(0,'Нагрузка %s кН превышает суммарный ориентир опор %s кН.'%(assembly.mm(force),assembly.mm(cap)))
             checks.append('Сумма ориентиров опор на выбранном основании %s кН. Это не расчёт несущей способности. Реакции опор зависят от распределения нагрузки.'%mm(cap))
         else:notes.append('Уточните основание для проверки опор.')
-        if self.edits:
+        if modified:
             self.footer.Text='Сборка изменена. Паспортная нагрузка исходной рамы неприменима. Установка отключена.'
         if self.hand:
             if self.data.get('bundled') and h < frame_solids.MIN_HEIGHT:
@@ -585,8 +670,8 @@ class Editor(object):
             checks.append('Низ относительно кровли под центром · %s мм.'%mm(self.gap+dz-h))
         bearing=[it for it in self.items if it['equipment'] or 'шумоглуш' in it['name'].lower()]
         delta=max([it['bounds'][2] for it in bearing]+[0.])
-        prefix=('На основе '+c['code'] if self.edits else c['code']) if c else 'Авторская рама db'
-        self.headline.Text='%s   ·   %s × %s × %s мм%s'%(prefix,mm(l),mm(b),mm(h),'   ·   Изменена' if self.edits else '')
+        prefix=('На основе '+c['code'] if modified else c['code']) if c else 'Авторская рама db'
+        self.headline.Text='%s   ·   %s × %s × %s мм%s'%(prefix,mm(l),mm(b),mm(h),'   ·   Изменена' if modified else '')
         self.subtitle.Text='Опор · %d   ·   Стоек · %d   ·   Траверс · %d'%(len(bases),sum(p['role']=='post' for p in pieces),sum(p['role']=='cross' for p in pieces))
         if config['gap'] is not None:self.subtitle.Text+='   ·   Зазор от %s мм'%mm(config['gap'])
         if delta>.1:self.subtitle.Text+='   ·   Перепад низа %s мм'%mm(delta)
@@ -788,7 +873,7 @@ class Editor(object):
             return
         m=assembly.h_min(2)
         l,b=profile_stock.automatic(l,b,m)
-        dims=(l,b,c['height'])
+        dims=(l,b,readnum(self.hei))
         changes=dict(self.edits)
         # Возвращаем ранее исключённые крайние стойки и обе продольные балки.
         if not self.layout:

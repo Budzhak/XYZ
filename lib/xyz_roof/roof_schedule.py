@@ -466,6 +466,9 @@ def _saved_view(doc,active,ids):
 
 
 def open_saved(doc, ids, owner):
+    from . import span_saved
+    if span_saved.open_saved(doc, ids, owner):
+        return True
     v=_saved_view(doc,doc.ActiveView,ids)
     if v is None:return False
     tag=_read(v)

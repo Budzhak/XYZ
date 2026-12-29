@@ -1,0 +1,221 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Рама · Подвесы" Width="1400" Height="928" MinWidth="1000" MinHeight="620" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="13" Background="#F3F6F4" Foreground="#192A22">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
+      <Style TargetType="TextBlock">
+        <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/>
+      </Style>
+      <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="Foreground" Value="#486255"/><Setter Property="FontSize" Value="12"/>
+      </Style>
+      <Style x:Key="Cap" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+        <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/>
+        <Setter Property="Margin" Value="0,8,0,6"/>
+      </Style>
+      <Style x:Key="Card" TargetType="Border">
+        <Setter Property="Background" Value="White"/><Setter Property="Padding" Value="12,8"/>
+        <Setter Property="CornerRadius" Value="8"/><Setter Property="BorderBrush" Value="#DDE5DE"/><Setter Property="BorderThickness" Value="1"/>
+      </Style>
+      <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="MinWidth" Value="42"/><Setter Property="Margin" Value="0,3,5,4"/><Setter Property="Padding" Value="4,1"/>
+      </Style>
+      <Style x:Key="Mode" TargetType="Button">
+        <Setter Property="Foreground" Value="#223A2D"/><Setter Property="Padding" Value="9,3"/>
+        <Setter Property="Template">
+          <Setter.Value><ControlTemplate TargetType="Button">
+            <Border x:Name="fill" Background="White" BorderBrush="#C8D9CC" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="fill" Property="Background" Value="#DFEFE3"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="White"/><Setter Property="TextElement.Foreground" Value="White"/><Setter TargetName="fill" Property="Background" Value="#2B7145"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate></Setter.Value>
+        </Setter>
+      </Style>
+    </ResourceDictionary>
+  </Window.Resources>
+  <DockPanel Background="#F3F6F4">
+    <Border DockPanel.Dock="Top" Background="#1E2A22" Padding="18,12">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Right" Foreground="#C3E7CE" Text="Предварительный подбор"/>
+        <TextBlock Text="Рама    /    Подвесы" Foreground="White" FontSize="19" FontWeight="SemiBold" Margin="0,0,24,0" DockPanel.Dock="Left"/>
+        <TextBlock x:Name="scope" FontSize="14" Foreground="#E0F0E4"/>
+      </DockPanel>
+    </Border>
+    <DockPanel DockPanel.Dock="Bottom" Margin="16,4,16,10">
+      <Button x:Name="close" DockPanel.Dock="Right" Content="Закрыть" IsCancel="True" MinWidth="92"/>
+      <Button x:Name="request" DockPanel.Dock="Right" Content="Запрос производителю" Margin="0,0,8,0" ToolTip="Сохранить эскиз, нагрузки и состав для проверки. Файл остаётся на компьютере."/>
+      <Button x:Name="bridge" DockPanel.Dock="Right" Content="Связи между балками" Margin="0,0,8,0"/>
+      <Button x:Name="other" DockPanel.Dock="Right" Content="Другие рамы" Margin="0,0,8,0"/>
+      <Button x:Name="kitButton" DockPanel.Dock="Right" Content="Комплектация и взрыв-схема" Margin="0,0,8,0"
+              ToolTip="Проверить сборку, рассмотреть узлы и создать отдельную ведомость в Revit."/>
+      <TextBlock Style="{StaticResource Hint}" Text="Перед монтажом нужна проверка конструктора." Margin="0,0,12,0"/>
+    </DockPanel>
+    <Grid Margin="12,10,12,6">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="356"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Border Style="{StaticResource Card}" Padding="8">
+        <DockPanel>
+          <Button x:Name="apply" Content="Пересчитать эскиз" DockPanel.Dock="Bottom" Margin="0,8,0,0" IsDefault="True"/>
+          <TabControl x:Name="tabs">
+            <TabItem Header="Подвесы">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,4">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Cap}" Text="Куда крепим балки"/>
+                  <ComboBox x:Name="support" SelectedIndex="0" Height="30"><ComboBoxItem Content="Определить по модели"/><ComboBoxItem Content="Между стенами"/><ComboBoxItem Content="К перекрытию"/></ComboBox>
+                  <TextBlock x:Name="measure" Style="{StaticResource Hint}" Margin="0,6"/>
+                  <UniformGrid Columns="2">
+                    <StackPanel><TextBlock Text="Вдоль трассы"/><ComboBox x:Name="axis" SelectedIndex="0" Height="29" Margin="0,3,5,4"><ComboBoxItem Content="Авто"/><ComboBoxItem Content="Ось X"/><ComboBoxItem Content="Ось Y"/></ComboBox></StackPanel>
+                    <StackPanel><TextBlock Text="Пролёт, мм"/><TextBox x:Name="span" ToolTip="Пустое поле возвращает обмер. Вручную задаётся пролёт по центру выделения."/></StackPanel>
+                    <StackPanel><TextBlock Text="Шаг по трассе, мм"/><TextBox x:Name="spacing" Text="1500" ToolTip="Предельный шаг на одном прямом участке, по проекту. Для изолированных каналов уточните его отдельно."/></StackPanel>
+                    <StackPanel><TextBlock Text="До оси вверх, мм"/><TextBox x:Name="lift" Text="160" ToolTip="От верхней точки всей группы до оси верхней балки."/></StackPanel>
+                  </UniformGrid>
+                  <TextBlock Style="{StaticResource Cap}" Text="Профиль всех балок"/>
+                  <ComboBox x:Name="profile" Height="30"/>
+                  <StackPanel x:Name="braces">
+                    <TextBlock Style="{StaticResource Cap}" Text="Верхние тяги к стенам"/>
+                    <ComboBox x:Name="tieMode" Height="30" SelectedIndex="0" Margin="0,0,0,6">
+                      <ComboBoxItem Content="Termoclip · М10 и две скобы 45°"/>
+                      <ComboBoxItem Content="Свободный угол · эскиз"/>
+                    </ComboBox>
+                    <UniformGrid Columns="2"><CheckBox x:Name="left" Content="Слева"/><CheckBox x:Name="right" Content="Справа"/></UniformGrid>
+                    <UniformGrid Columns="3" Margin="0,8,0,0">
+                      <StackPanel><TextBlock Text="Вылет, мм"/><TextBox x:Name="reach" Text="Авто" ToolTip="Введите вылет в мм или «Авто» для подбора положения скоб 45°."/></StackPanel>
+                      <StackPanel><TextBlock Text="Вверх, мм"/><TextBox x:Name="rise" Text="400"/></StackPanel>
+                      <StackPanel><TextBlock Text="A расч., мм²"/><TextBox x:Name="tie" Text="80"/></StackPanel>
+                    </UniformGrid>
+                    <TextBlock x:Name="tieHint" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"/>
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource Cap}" Text="На что обратить внимание"/>
+                  <TextBlock x:Name="notes" Style="{StaticResource Hint}"/>
+                  <TextBlock Text="Как считаем" Style="{StaticResource Cap}"/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Нагрузка от корпуса делится поровну вдоль трассы. Короткие детали могут делить подвесы с соседними участками. Для отдельных подвесов задайте расстояния на вкладке «Масса»."/>
+                  <TextBlock Style="{StaticResource Hint}" Margin="0,6" Text="Балки шарнирные, тяги работают на растяжение. В расчёте приняты прогиб до L/200 и напряжение до 160 МПа. Вес рамы с крепежом постоянный. Масса оборудования и трассы растёт пропорционально. Профили по каталогу Termoclip, с. 28–29."/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Масса">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,4">
+                <StackPanel>
+                  <TextBlock Text="Из чего сложился вес" Style="{StaticResource Cap}"/>
+                  <TextBlock x:Name="breakdown" Style="{StaticResource Hint}" Margin="0,0,0,5"/>
+                  <ListBox x:Name="sources" Height="166" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                  <TextBlock x:Name="who" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,8,0,4"/>
+                  <TextBlock x:Name="ref" Foreground="#93450F" Margin="0,0,0,4"/>
+                  <DockPanel>
+                    <TextBlock Text="Масса изделия, кг" VerticalAlignment="Center"/>
+                    <TextBox x:Name="kg" Width="86" HorizontalAlignment="Right"/>
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Hint}" Text="Масса с собственными фланцами, без изоляции. Для слоя введите его массу. Пустое поле возвращает автоматику."/>
+                  <CheckBox x:Name="fullWeight" Content="Ввожу полную массу строки со стыками"
+                            ToolTip="Для этого элемента заменяет весь расчёт строки. Включите только его долю крепежа. Изоляция и доля соседней детали остаются на своих строках." Margin="0,6"/>
+                  <StackPanel x:Name="mounts">
+                    <TextBlock Style="{StaticResource Cap}" Text="Подвесы этого элемента"/>
+                    <UniformGrid Columns="2">
+                      <StackPanel><TextBlock Text="Между ними, мм"/><TextBox x:Name="pitch"/></StackPanel>
+                      <StackPanel><TextBlock Text="Сдвиг веса, мм"/><TextBox x:Name="offset" ToolTip="Смещение центра тяжести от середины, вправо по разрезу со знаком плюс."/></StackPanel>
+                    </UniformGrid>
+                    <DockPanel><TextBlock Text="Вдоль трассы, мм"/><TextBox x:Name="along" Width="86" HorizontalAlignment="Right" ToolTip="Расстояние между двумя поперечинами вдоль элемента. Пустое поле возвращает автоматическую раскладку."/></DockPanel>
+                    <TextBlock x:Name="seats" Style="{StaticResource Hint}"/>
+                  </StackPanel>
+                  <TextBlock Text="Состав и допущения" Style="{StaticResource Cap}"/>
+                  <TextBlock x:Name="detail" Style="{StaticResource Hint}"/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Стыки и слои">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,4">
+                <StackPanel>
+                  <TextBlock Text="Круглые соединения" Style="{StaticResource Cap}"/>
+                  <CheckBox x:Name="nipple" Content="Между прямыми — с ниппелем"/>
+                  <ComboBox x:Name="joint" Height="29" Margin="0,7,0,3"/>
+                  <ComboBox x:Name="choice" Height="29" SelectedIndex="0"><ComboBoxItem Content="По соединению"/><ComboBoxItem Content="С ниппелем"/><ComboBoxItem Content="Без ниппеля"/></ComboBox>
+                  <TextBlock Style="{StaticResource Hint}" Text="Приоритет у выбора для стыка. Уже смоделированный ниппель повторно не добавляется." Margin="0,5"/>
+                  <TextBlock Text="Допущения для участка" Style="{StaticResource Cap}"/>
+                  <StackPanel x:Name="rules"/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Параметры слоя и толщина листа из модели имеют приоритет. Припуск на конец фасонины задайте только для патрубков вне развёртки. Проверьте серию шины и крепёж." Margin="0,5"/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Расчёт">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,4">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Cap}" Text="Вся рама"/>
+                  <TextBlock x:Name="resultInfo" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                  <Button x:Name="detailsButton" Content="Усилия и пределы по всем балкам" Margin="0,0,0,6"/>
+                  <TextBlock Style="{StaticResource Cap}" Text="Пределы узлов в сборе, кН"/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Справа введите предел из паспорта или расчёта всего узла с основанием. Для однотипных узлов возьмите наименьшее значение. 1 кН ≈ 102 кгс."/>
+                  <StackPanel x:Name="ratings"/>
+                  <StackPanel x:Name="pullBox">
+                    <TextBlock Style="{StaticResource Cap}" Text="Отдельно на вырыв, кгс"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="Если производитель указал предел на вырыв для всего крепления при одновременном сдвиге, введите его здесь. Он дополнительно ограничит расчёт."/>
+                    <StackPanel x:Name="pullFields"/>
+                  </StackPanel>
+                  <TextBlock Style="{StaticResource Hint}" Text="Слева показано наибольшее усилие. При смене конструкции введённые пределы сбрасываются." Margin="0,6"/>
+                  <TextBlock Style="{StaticResource Cap}" Text="Как считаем"/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Сравниваем изгиб, растяжение и прогиб с принятыми для эскиза 160 МПа и L/200. При проверке креплений учитываем их вес. Масса рамы постоянна, нагрузку от участка меняем пропорционально на всех балках."/>
+                  <TextBlock Style="{StaticResource Hint}" Text="Для скобы 45° используем 1,77 кН, для пластины TBP M М10 — 2,5 кН. Устойчивость, динамику, местные эффекты и сочетания нагрузок проверяют отдельно." Margin="0,6"/>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+          </TabControl>
+        </DockPanel>
+      </Border>
+      <DockPanel Grid.Column="1" Margin="10,0,0,0">
+        <Border x:Name="banner" DockPanel.Dock="Top" Background="#FFF6E1" CornerRadius="6" Padding="12,8" Margin="0,0,0,7">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" x:Name="openCalc" Content="Расчёт" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            <StackPanel>
+              <TextBlock x:Name="status" Foreground="#773A09" FontWeight="SemiBold" FontSize="19"/>
+              <TextBlock x:Name="reason" Margin="0,3,0,0" FontSize="13"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+        <Border Style="{StaticResource Card}" DockPanel.Dock="Top" Margin="0,0,0,7">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Margin="4,0,0,0" Padding="9,2" x:Name="worst" Content="Где запас меньше?" ToolTip="Показать балку с наибольшей загрузкой сечения или крепления."/>
+            <ComboBox DockPanel.Dock="Right" x:Name="select" Width="130" Margin="6,0" Height="29"/>
+            <Button Style="{StaticResource Mode}" x:Name="viewIso" DockPanel.Dock="Left" Content="Вся рама" ToolTip="Вся рама в изометрии. Выберите балку на схеме или рядом с ней." Margin="0,0,4,0"/>
+            <Button Style="{StaticResource Mode}" x:Name="viewPlan" DockPanel.Dock="Left" Content="План" Margin="0,0,4,0" Padding="9,2"/>
+            <Button Style="{StaticResource Mode}" x:Name="viewSection" DockPanel.Dock="Left" Content="Разрез" Padding="9,2"/>
+            <Button DockPanel.Dock="Left" Style="{StaticResource Mode}" x:Name="showLoads" Content="Крепления" Margin="8,0,4,0" Padding="9,2" ToolTip="Как рама тянет за крепления в стенах или перекрытии"/>
+            <Button DockPanel.Dock="Left" Style="{StaticResource Mode}" x:Name="showPlot" Content="Эпюры" Padding="9,2" ToolTip="Усилия и прогиб вдоль балки"/>
+            <TextBlock x:Name="route" Margin="3,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}"/>
+          </DockPanel>
+        </Border>
+        <Border Style="{StaticResource Card}">
+          <ScrollViewer x:Name="rightScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <Grid MinHeight="{Binding ViewportHeight, ElementName=rightScroll}">
+            <Grid.RowDefinitions><RowDefinition MinHeight="195" Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Viewbox x:Name="scene" MaxHeight="260"><Canvas x:Name="drawing" Width="720" Height="305" Background="White"/></Viewbox>
+            <Border Grid.Row="1" Background="#EDF5EF" Padding="12,7" CornerRadius="6" Margin="0,4">
+              <StackPanel>
+                <DockPanel><Button x:Name="rotate" DockPanel.Dock="Right" Content="С другой стороны" Padding="6,0" FontSize="12" Margin="0,0,4,0" MinHeight="19" Height="22" ToolTip="Развернуть изометрию всей рамы"/>
+                <TextBlock x:Name="action" FontSize="16" FontWeight="SemiBold"/></DockPanel>
+                <TextBlock x:Name="change" Foreground="#244832" Margin="0,3,0,0"/>
+                <TextBlock x:Name="threshold" Foreground="#634425" Margin="0,2,0,0"/>
+              </StackPanel>
+            </Border>
+            <DockPanel Grid.Row="2" x:Name="diagram" Height="298" Visibility="Collapsed">
+              <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="0,3" Text="Q — сдвиг частей балки. M — изгиб. N — растяжение или сжатие. f — насколько балка прогнулась. Смотрите на числа, масштаб графиков разный."/>
+              <Viewbox><Canvas x:Name="plot" Width="720" Height="435" Background="White"/></Viewbox>
+            </DockPanel>
+            <StackPanel Grid.Row="2" x:Name="loadsPanel">
+                <TextBlock x:Name="forceTitle" Style="{StaticResource Cap}" />
+                <StackPanel x:Name="forceRows"/>
+                <Border Background="#F4F7F9" Padding="10,6" CornerRadius="5" Margin="0,6,0,0">
+                  <StackPanel>
+                    <TextBlock x:Name="explain" FontWeight="SemiBold" Foreground="#26465B"/>
+                    <TextBlock x:Name="limitNote" Foreground="#445E6F" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </Border>
+            </StackPanel>
+          </Grid>
+          </ScrollViewer>
+        </Border>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>

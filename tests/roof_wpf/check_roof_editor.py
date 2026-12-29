@@ -45,6 +45,39 @@ def test():
             return [p for p in editor.config['items'] if p['role']=='base']
         from xyz_roof import scene, sheet_render
         panel=editor.bill_panel
+        from System.Windows.Input import Key
+        controls=editor.scene.tools
+        def enter(ctrl,key=Key.Return):
+            e=type('EditEvent',(object,),dict(Key=key,OriginalSource=ctrl,Handled=False))()
+            controls._key(ctrl,e)
+            assert e.Handled
+        def height(h):
+            assert editor.layout and editor.layout[2]==float(h),editor.loadInfo.Text
+            assert editor.scene.frame.Children.Count and not editor.auto
+            assert panel.payload['modified'] == (h>700 or bool(editor.edits))
+            assert next(r for r in panel.payload['rows'] if r['name'].startswith('Стойка'))['length_mm']==h-100
+        height(700)
+        for h,key in ((950,Key.Return),(1050,Key.Escape),(1100,None)):
+            controls.edit=2
+            controls.input.Text=str(h)
+            if key is None:controls._blur()
+            else:enter(controls.input,key)
+            height(950 if key==Key.Escape else h)
+        for txt in ('','1','12','120','abc','6105'):
+            editor.hei.Text=txt
+            editor.redraw()
+            assert editor.layout is None and not editor.makeSchedule.IsEnabled and not editor.floorStudy.IsEnabled
+            assert editor.scene.frame.Children.Count and 'Предыдущий' in editor.headline.Text
+        editor.hei.Text='1200'
+        enter(editor.hei)
+        height(1200)
+        editor.compact()
+        height(1200)
+        editor.rotate()
+        height(1200)
+        editor.defaults()
+        height(700)
+        print('PASS height by label, blur, Esc, side typing, stock overflow, BOM and rotate')
         def verify_palette(red):
             assert bool(editor.redBeams.IsChecked)==red
             assert panel.payload['red_beams']==red

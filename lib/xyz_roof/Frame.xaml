@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Рама · 0.4.8" Width="1360" Height="926" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="#F4F6F4" Foreground="#1B2820">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Рама · 0.5.0" Width="1360" Height="926" MinWidth="870" MinHeight="570" WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13" Background="#F4F6F4" Foreground="#1B2820">
 <Window.Resources><ResourceDictionary>
 <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
 <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
@@ -8,7 +8,7 @@
 </ResourceDictionary></Window.Resources>
 <DockPanel Background="#F4F6F4">
 <Border DockPanel.Dock="Top" Background="#1E2A22" Padding="18,12"><StackPanel>
-<TextBlock Text="Рама  ·  0.4.8" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
+<TextBlock Text="Рама  ·  0.5.0" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
 <TextBlock x:Name="caption" Foreground="#C3E7CE" Margin="0,4,0,0" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
 </StackPanel></Border>
 <DockPanel DockPanel.Dock="Bottom" Margin="14,0,14,12">
@@ -32,9 +32,12 @@
 <TextBlock x:Name="roof" Style="{StaticResource Hint}"/>
 <TextBlock Text="Основание" Style="{StaticResource Cap}"/>
 <ComboBox x:Name="surface" SelectedIndex="0" MinHeight="28" Margin="0,0,6,5"><ComboBoxItem Content="Уточнить тип основания"/><ComboBoxItem Content="Мягкая кровля"/><ComboBoxItem Content="Твёрдое основание"/></ComboBox>
-<TextBlock Text="Расчётная нагрузка на раму, кг"/>
+<TextBlock Text="Нагрузка без веса рамы, кг" ToolTip="Введите массу оборудования и участка системы с учётом изоляции и стыков. Вес самой рамы будет добавлен отдельно в расчёте опор."/>
 <TextBox x:Name="load" ToolTip="Введите общую проектную нагрузку с учётом воздействий. Масса оборудования сама по себе её не определяет."/>
 <TextBlock x:Name="mass" Style="{StaticResource Hint}"/>
+<Button x:Name="wallStudy" Content="Консоли к стене" Margin="0,0,6,6" ToolTip="Подобрать настенные консоли под выделение и оценить нагрузки на крепления."/>
+<Button x:Name="spanStudy" Content="Подвесы · Подобрать по выделению" Margin="0,0,6,6" ToolTip="План, разрезы, эпюры и комплектация. Эскиз сборки и ведомость добавляются в проект по отдельной кнопке."/>
+<Button x:Name="beamStudy" Content="Одна балка · Ручной расчёт" Margin="0,0,6,6" ToolTip="Проверить подвесы от балки и действие верхних тяг. Отдельный эскиз без установки в проект."/>
 <Button x:Name="custom" Content="Подобрать по выделению" Margin="0,0,6,6" ToolTip="Отменить замены, проверить обе ориентации и подобрать карту для выбранной высоты."/>
 <StackPanel x:Name="byHand" Visibility="Collapsed">
 <TextBlock Text="Верхние траверсы, шт."/>
@@ -53,8 +56,8 @@
 </StackPanel></ScrollViewer></Border>
 <Border Grid.Column="1" Background="White" CornerRadius="9" Padding="12" BorderBrush="#DDE3DE" BorderThickness="1" Margin="10,0,0,0">
 <DockPanel>
-<StackPanel DockPanel.Dock="Top"><TextBlock x:Name="headline" FontSize="18" FontWeight="SemiBold"/>
-<TextBlock x:Name="subtitle" Style="{StaticResource Hint}"/></StackPanel>
+<DockPanel DockPanel.Dock="Top"><Button DockPanel.Dock="Right" x:Name="floorStudy" Content="Расчёт и запрос" VerticalAlignment="Center" IsEnabled="False" Margin="8,0,0,6" ToolTip="Нагрузка на каждую опору и запрос производителю для напольной рамы."/><StackPanel><TextBlock x:Name="headline" FontSize="18" FontWeight="SemiBold"/>
+<TextBlock x:Name="subtitle" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
 <Border DockPanel.Dock="Top" x:Name="notice" Padding="10,6" CornerRadius="5" Margin="0,0,0,6" Background="#FFF4DC">
 <TextBlock x:Name="loadInfo" FontSize="13" Foreground="#7C490D" LineHeight="17"/>
 </Border>

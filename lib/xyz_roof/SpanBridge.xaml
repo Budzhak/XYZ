@@ -1,0 +1,95 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Рама · Связи между балками" Width="1240" Height="870" MinWidth="940" MinHeight="620" WindowStartupLocation="CenterOwner"
+    FontFamily="Segoe UI" FontSize="13" Background="#F3F6F4" Foreground="#192A22">
+    <Window.Resources>
+      <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="XYZ_THEME_URI"/></ResourceDictionary.MergedDictionaries>
+        <Style TargetType="TextBlock">
+          <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+          <Setter Property="Foreground" Value="#486255"/><Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style x:Key="Cap" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+          <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="15"/>
+          <Setter Property="Margin" Value="0,10,0,5"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+          <Setter Property="Background" Value="White"/><Setter Property="Padding" Value="14,8"/>
+          <Setter Property="CornerRadius" Value="8"/><Setter Property="BorderBrush" Value="#DDE5DE"/><Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+          <Setter Property="Margin" Value="0,4"/><Setter Property="Padding" Value="6,3"/>
+        </Style>
+      </ResourceDictionary>
+    </Window.Resources>
+    <DockPanel>
+      <Border DockPanel.Dock="Top" Background="#1E2A22" Padding="18,12">
+        <DockPanel>
+          <TextBlock Text="Рама    /    Связи между балками" Foreground="White" FontSize="19" FontWeight="SemiBold" Margin="0,0,24,0" DockPanel.Dock="Left"/>
+          <TextBlock x:Name="scope" FontSize="14" Foreground="#E0F0E4"/>
+        </DockPanel>
+      </Border>
+      <DockPanel DockPanel.Dock="Bottom" Margin="16,4,16,10">
+        <Button IsCancel="True" DockPanel.Dock="Right" Content="К подвесам" MinWidth="106"/>
+        <Button x:Name="request" DockPanel.Dock="Right" Content="Запрос по варианту" Margin="0,0,8,0"/>
+        <TextBlock Style="{StaticResource Hint}" Text="Сравнение отдельно от основной рамы. Эскиз и ведомость в Revit остаются без изменений." Margin="0,0,12,0"/>
+      </DockPanel>
+      <Grid Margin="12,10,12,6">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="321"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Style="{StaticResource Card}">
+          <DockPanel>
+            <Button DockPanel.Dock="Bottom" x:Name="apply" Content="Сравнить" IsDefault="True" Margin="0,8,0,2"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Cap}" Text="Что подвешиваем"/>
+                <ComboBox x:Name="items" Height="30"/>
+                <TextBlock x:Name="source" Style="{StaticResource Hint}" Margin="0,6"/>
+                <TextBlock Text="Расстояние между балками, мм" Style="{StaticResource Cap}"/>
+                <TextBox x:Name="span"/>
+                <UniformGrid Columns="3">
+                  <Button x:Name="less" Content="−100 мм" Padding="4,2"/>
+                  <Button x:Name="reset" Content="По точкам" Padding="4,2" Margin="3,0"/>
+                  <Button x:Name="more" Content="+100 мм" Padding="4,2"/>
+                </UniformGrid>
+                <TextBlock x:Name="rangeHint" Style="{StaticResource Hint}" Margin="0,5"/>
+                <TextBlock Style="{StaticResource Cap}" Text="Центр тяжести, мм"/>
+                <TextBox x:Name="shift" Text="0"/>
+                <TextBlock Style="{StaticResource Hint}" Text="Сдвиг вдоль профилей от центра установки. Плюс вправо, минус влево. Меняется распределение между балками."/>
+                <TextBlock Style="{StaticResource Cap}" Text="Продольные профили"/>
+                <ComboBox x:Name="profile" Height="30"/>
+                <TextBlock Style="{StaticResource Cap}" Text="Как читать сравнение"/>
+                <TextBlock Style="{StaticResource Hint}" Text="Слева в таблице установка висит прямо под балками. Справа груз передают продольные профили на шарнирных опорах. Сравниваем при одном и том же положении центра тяжести."/>
+                <TextBlock Style="{StaticResource Hint}" Text="Чем меньше доля использованного предела, тем больше запас по профилям. При равном результате легче вариант с меньшей массой." Margin="0,6"/>
+                <TextBlock Style="{StaticResource Hint}" Text="Так можно оценить перенос нагрузки по вертикали. Устойчивость, раскачивание, узлы, анкеры и рабочую длину заготовок проверяют отдельно."/>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+        <DockPanel Margin="10,0,0,0" Grid.Column="1">
+          <Border Background="#FFF4DF" CornerRadius="7" DockPanel.Dock="Top" Padding="14,10" Margin="0,0,0,8">
+            <StackPanel>
+              <TextBlock x:Name="state" Foreground="#713C0D" FontWeight="SemiBold" FontSize="17"/>
+              <TextBlock x:Name="info" Margin="0,3,0,0"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <DockPanel>
+                  <CheckBox x:Name="after" IsChecked="True" Content="С профилями" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="5,0"/>
+                  <ComboBox x:Name="plotChoice" Width="195" DockPanel.Dock="Left" Height="29"/>
+                  <TextBlock x:Name="explain" Style="{StaticResource Hint}" Margin="10,0"/>
+                </DockPanel>
+                <Viewbox x:Name="model" Height="316"><Canvas x:Name="iso" Width="710" Height="335" Background="White"/></Viewbox>
+                <Viewbox x:Name="diagram" Height="316" Visibility="Collapsed"><Canvas x:Name="drawing" Width="710" Height="335" Background="White"/></Viewbox>
+                <Viewbox x:Name="graph" Height="356" Visibility="Collapsed"><Canvas x:Name="plot" Width="720" Height="435" Background="White"/></Viewbox>
+                <StackPanel x:Name="table"/>
+                <TextBlock x:Name="note" Style="{StaticResource Hint}" Margin="0,6"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </DockPanel>
+      </Grid>
+    </DockPanel>
+</Window>
