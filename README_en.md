@@ -140,7 +140,7 @@ Button names link to guides in Russian. The last column contains demos and scree
 | <img src="docs/img/icons_bg/Пленум.png" width="32"> | [Plenum](docs/Кнопки/Пленум.md) | plenum box family with branch connections | [▶](docs/img/gif/Пленум.gif) |
 | <img src="XYZ.tab/Model.panel/VentUst.pushbutton/icon.png" width="32"> | **ПВУ** | Build a supply, exhaust or combined air handling unit from sections, preview it in 3D and create an RFA family. | [▶](https://t.me/xyz_for_revit/51) |
 | <img src="docs/img/icons_bg/Эскиз.png" width="32"> | [Fabrication Sketch](docs/Кнопки/Эскиз.md) | a fabrication sketch of a family in a legend view: views, axonometry, Revit dimensions, openings, notes | [▶](docs/img/gif/Эскиз.gif) |
-| <img src="docs/img/icons_bg/Как%20у%20тебя.png" width="32"> | [Replace by Sample](docs/Кнопки/Как%20у%20тебя.md) | replaces an element with the type of a sample element | |
+| <img src="docs/img/icons_bg/Как%20у%20тебя.png" width="32"> | [Replace by Sample](docs/Кнопки/Как%20у%20тебя.md) | applies the sample type and checks port alignment, connections and dimensions | |
 | <img src="docs/img/icons_bg/Прозрачные%20связи.png" width="32"> | [Link Transparency](docs/Кнопки/Прозрачные%20связи.md) | transparency slider for linked models (via view filters) | [▶](docs/img/gif/Прозрачные%20связи.gif) |
 | <img src="docs/img/icons_bg/Беспорядочные%20связи.png" width="32"> | [Link Parameters](docs/Кнопки/Беспорядочные%20связи.md) | adds IFC/RVT link parameters to the project so view filters can use them | [▶](docs/img/gif/Беспорядочные%20связи.gif) |
 | <img src="docs/img/icons_bg/Масштаб%203D.png" width="32"> | [3D Scale](docs/Кнопки/Масштаб%203D.md) | writes «( 1 : N)» into 3D view titles on sheets | [▶](docs/img/gif/Масштаб%203D.gif) |
@@ -206,6 +206,7 @@ Button names link to guides in Russian. The last column contains demos and scree
 
 | Date | What |
 |---|---|
+| 29.12.2026 | [Replace by Sample 1.1.1](docs/Кнопки/Как%20у%20тебя.md) · XYZ aligns equipment ports, checks connections and restores dimensions on matching faces. Removing dimensions requires confirmation. |
 | 29.12.2026 | [Frame 0.5.0](docs/roof-frames/README.md) · Fixed height editing in the preview and side panel. Added an isometric overview for suspended frames, fastening forces and supplier inquiries. |
 | 28.12.2026 | [Frame 0.4.8](docs/roof-frames/README.md) sizes a frame to the selection and loads the bundled db family when needed. [Demo](https://t.me/xyz_for_revit/54). |
 | 25.12.2026 | [Wall openings](https://t.me/xyz_for_revit/53) creates or updates opening requests in a selected area of a floor plan. |

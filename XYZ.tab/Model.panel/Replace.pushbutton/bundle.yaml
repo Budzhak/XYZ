@@ -2,9 +2,13 @@ title:
   ru: "Как\nу тебя"
   en_us: "Replace\nby Sample"
 tooltip:
-  ru: Замена элемента по образцу
-  en_us: Replaces an element with the type of a sample element, keeping its insertion point, level and offset.
+  ru: |-
+    Выберите образец, затем заменяемый элемент.
+    Для подключённого оборудования XYZ совмещает патрубки и проверяет исходные стыки.
+    Если сохранить соединения не удалось, замена отменяется.
+    Если размер нельзя перенести, проверьте список перед подтверждением.
+  en_us: Select a sample and then the instance to change. XYZ aligns equipment ports and cancels the replacement if it cannot preserve the original joints. Review any dimensions that cannot be transferred before confirming.
 author: db
-version: 1.0.0
-description: Заменяет выбранный элемент на семейство-образец
+version: 1.1.1
+description: Замена по образцу с проверкой осей, подключений и размеров
 icon: icon.png
