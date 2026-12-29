@@ -679,6 +679,16 @@ class SelectFromList(_pf.SelectFromList):
     """pyRevit SelectFromList (вся логика: поиск, группы, флажки) в оформлении XYZ."""
     xaml_source = os.path.join(XAML_DIR, 'SelectFromList.xaml')
 
+    # В новых pyRevit обработчик Click уже есть. В старых переводим
+    # только нажатие пользователя в отметку или снятие выделенных строк.
+    # Checked/Unchecked также срабатывают при перестроении списка поиском.
+    if not hasattr(_pf.SelectFromList, 'checkbox_clicked'):
+        def checkbox_clicked(self, sender, args):
+            if sender.IsChecked:
+                self.check_selected(sender, args)
+            else:
+                self.uncheck_selected(sender, args)
+
     @classmethod
     def show(cls, context, *args, **kwargs):
         if _test_log():

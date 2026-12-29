@@ -5,5 +5,5 @@ tooltip:
   ru: 'Растровый режим выбран по умолчанию и обычно быстрее при первом выпуске. Гибридный сохраняет сети и текст вектором на растровом фоне связей. Векторный даёт максимум деталей и обычно занимает больше времени. Можно вывести отдельные листы растром.'
   en_us: 'Raster is selected by default and is usually fastest for a first export. Hybrid keeps linework and text over a raster background of linked models. Vector offers the most detail and usually takes the longest. Individual sheets can be rasterized.'
 author: db
-version: 2.0.2
+version: 2.0.3
 icon: icon.png

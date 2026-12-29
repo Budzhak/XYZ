@@ -3,7 +3,7 @@
         ShowInTaskbar="False"
         WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI" FontSize="13" Foreground="#1B1F1C" Background="#F4F6F4">
-    <!-- Копия pyRevit SelectFromList.xaml в стиле XYZ: имена элементов и обработчики не менять -->
+    <!-- Имена элементов связаны с pyRevit SelectFromList и обёрткой xyz_forms. -->
     <Window.Resources>
         <Style x:Key="ClearButton" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
@@ -39,8 +39,7 @@
                 <CheckBox Grid.Column="0"
                           VerticalAlignment="Center"
                           IsChecked="{Binding checked}"
-                          Checked="check_selected"
-                          Unchecked="uncheck_selected"
+                          Click="checkbox_clicked"
                           Visibility="{Binding checkable}"/>
                 <Control Grid.Column="1"
                          VerticalAlignment="Center" VerticalContentAlignment="Center"

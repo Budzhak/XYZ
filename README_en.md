@@ -206,6 +206,7 @@ Button names link to guides in Russian. The last column contains demos and scree
 
 | Date | What |
 |---|---|
+| 29.12.2026 | [PDF Export 2.0.3](docs/Кнопки/PDF%20вектор.md) · Fixed the `check_selected` error when opening the sheet picker in pyRevit 7.1 and 7.2. |
 | 29.12.2026 | [Replace by Sample 1.1.1](docs/Кнопки/Как%20у%20тебя.md) · XYZ aligns equipment ports, checks connections and restores dimensions on matching faces. Removing dimensions requires confirmation. |
 | 29.12.2026 | [Frame 0.5.0](docs/roof-frames/README.md) · Fixed height editing in the preview and side panel. Added an isometric overview for suspended frames, fastening forces and supplier inquiries. |
 | 28.12.2026 | [Frame 0.4.8](docs/roof-frames/README.md) sizes a frame to the selection and loads the bundled db family when needed. [Demo](https://t.me/xyz_for_revit/54). |
